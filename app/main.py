@@ -1,0 +1,164 @@
+from __future__ import annotations
+
+import asyncio
+import logging
+from contextlib import asynccontextmanager
+
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
+from starlette.middleware.base import BaseHTTPMiddleware
+
+from app.auth.router import router as auth_router
+from app.auth.security import SlidingWindowRateLimiter
+from app.config import Settings, get_settings
+from app.crypto import PayloadCipher, PayloadCryptoError
+from app.db.session import Database
+from app.ingest.router import router as ingest_router
+from app.mcp_server.rest_router import router as health_router
+from app.mcp_server.server import build_mcp_asgi_app, build_mcp_server
+from app.state import AppRuntime
+from app.tasks.retention import run_retention_loop
+
+LOG = logging.getLogger("vitabridge.app")
+
+
+class SecurityHeadersMiddleware(BaseHTTPMiddleware):
+    """Applies strict no-store/no-index headers without ever touching or logging request bodies."""
+
+    async def dispatch(self, request: Request, call_next):
+        response = await call_next(request)
+        response.headers.setdefault("Cache-Control", "no-store, private")
+        response.headers.setdefault("X-Content-Type-Options", "nosniff")
+        response.headers.setdefault("Referrer-Policy", "no-referrer")
+        response.headers.setdefault("X-Robots-Tag", "noindex, nofollow")
+        return response
+
+
+class McpPathRewriteMiddleware:
+    """Rewrites exact `/mcp` requests to `/mcp/` so POST clients never hit a 307 redirect."""
+
+    def __init__(self, app) -> None:
+        self._app = app
+
+    async def __call__(self, scope, receive, send) -> None:
+        if scope["type"] == "http" and scope.get("path") == "/mcp":
+            scope = dict(scope, path="/mcp/", raw_path=b"/mcp/")
+        await self._app(scope, receive, send)
+
+
+def create_app(settings: Settings | None = None) -> FastAPI:
+    cfg = settings or get_settings()
+    cfg.validate_runtime()
+    cipher = PayloadCipher.from_env_value(cfg.data_encryption_key)
+    db = Database(cfg.database_url)
+    runtime = AppRuntime(
+        settings=cfg,
+        db=db,
+        cipher=cipher,
+        auth_limiter=SlidingWindowRateLimiter(cfg.auth_rate_limit_per_minute, window_seconds=60.0),
+    )
+
+    mcp_server = build_mcp_server(runtime)
+    mcp_asgi = build_mcp_asgi_app(mcp_server, runtime)
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI):
+        await db.init_schema()
+        stop_event = asyncio.Event()
+        purge_task = asyncio.create_task(
+            run_retention_loop(db, cfg.purge_interval_minutes, stop_event)
+        )
+        # Start the mcp 2.x session manager task group alongside FastAPI lifespan.
+        async with mcp_server.session_manager.run():
+            try:
+                yield
+            finally:
+                stop_event.set()
+                purge_task.cancel()
+                try:
+                    await purge_task
+                except asyncio.CancelledError:
+                    pass
+                await db.close()
+
+    app = FastAPI(
+        title="VitaBridge Server",
+        version="0.1.0",
+        description=(
+            "Open-source anonymous rolling hot-cache server for VitaBridge exposing read-only "
+            "REST APIs (/v1/health/*) and stateless remote MCP (/mcp). HTTPS transport + optional "
+            "AES-256-GCM database payload encryption at rest (NOT end-to-end encrypted)."
+        ),
+        lifespan=lifespan,
+    )
+    app.state.runtime = runtime
+    app.add_middleware(SecurityHeadersMiddleware)
+    app.add_middleware(McpPathRewriteMiddleware)
+
+    # Privacy-hardened exception handlers: NEVER log request bodies, headers, or query strings.
+    @app.exception_handler(RequestValidationError)
+    async def validation_exception_handler(request: Request, exc: RequestValidationError):
+        safe_errors = [
+            {"loc": list(err.get("loc", ())), "msg": err.get("msg", "invalid")}
+            for err in exc.errors()[:10]
+        ]
+        LOG.warning("Request validation failed: method=%s path=%s count=%d", request.method, request.url.path, len(safe_errors))
+        return JSONResponse(
+            status_code=422,
+            content={"code": "validation_error", "errors": safe_errors},
+        )
+
+    @app.exception_handler(HTTPException)
+    async def http_exception_handler(request: Request, exc: HTTPException):
+        if isinstance(exc.detail, dict):
+            content = exc.detail
+        else:
+            content = {"code": "http_error", "detail": str(exc.detail)}
+        return JSONResponse(status_code=exc.status_code, content=content)
+
+    @app.exception_handler(PayloadCryptoError)
+    async def crypto_exception_handler(request: Request, exc: PayloadCryptoError):
+        LOG.error("Payload crypto error: method=%s path=%s type=%s", request.method, request.url.path, type(exc).__name__)
+        return JSONResponse(
+            status_code=500,
+            content={
+                "code": "payload_decryption_error",
+                "detail": "Stored payload could not be decrypted. Check DATA_ENCRYPTION_KEY.",
+            },
+        )
+
+    @app.exception_handler(Exception)
+    async def unhandled_exception_handler(request: Request, exc: Exception):
+        # Log class name + path only (no body, no query string, no token).
+        LOG.error(
+            "Unhandled server error: method=%s path=%s exc=%s",
+            request.method,
+            request.url.path,
+            type(exc).__name__,
+        )
+        return JSONResponse(
+            status_code=500,
+            content={"code": "internal_error", "detail": "Internal server error."},
+        )
+
+    @app.get("/healthz", tags=["system"])
+    async def healthz() -> dict[str, object]:
+        return {
+            "status": "ok",
+            "version": "0.1.0",
+            "encryption_enabled": runtime.cipher.enabled,
+            "retention_days": runtime.settings.retention_days,
+            "backfill_retention_days": runtime.settings.backfill_retention_days,
+        }
+
+    app.include_router(auth_router)
+    app.include_router(ingest_router)
+    app.include_router(health_router)
+    app.mount("/mcp", mcp_asgi)
+
+    return app
+
+
+def get_app() -> FastAPI:
+    return create_app()

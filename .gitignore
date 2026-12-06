@@ -1,0 +1,14 @@
+# Python & uv
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+
+# Local secrets & runtime data (NEVER commit!)
+.env
+!.env.example
+data/
+*.db
+*.db-shm
+*.db-wal

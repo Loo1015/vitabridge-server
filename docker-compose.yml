@@ -1,0 +1,26 @@
+services:
+  vitabridge-server:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: vitabridge-server
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      APP_ENV: production
+      DATABASE_URL: sqlite+aiosqlite:////app/data/vitabridge.db
+    volumes:
+      # Hot cache ONLY — phone local DB is the sole source of truth.
+      # Do NOT upload this volume to unencrypted cloud backups.
+      - ./data:/app/data
+    ports:
+      # Bind localhost only; terminate HTTPS via Caddy/Nginx reverse proxy.
+      - "127.0.0.1:8000:8000"
+    security_opt:
+      - no-new-privileges:true
+    read_only: true
+    tmpfs:
+      - /tmp
+    mem_limit: 512m
+    cpus: "1.0"
