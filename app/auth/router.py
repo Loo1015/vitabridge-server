@@ -134,6 +134,22 @@ class LogoutRequest(BaseModel):
     refresh_token: str | None = Field(default=None, max_length=256)
 
 
+class StatusResponse(BaseModel):
+    status: str = "ok"
+
+
+class ClearAccountDataResponse(BaseModel):
+    status: str = "ok"
+    deleted_records: int
+    deleted_events: int
+    deleted_devices: int
+
+
+class DeleteAccountResponse(BaseModel):
+    status: str = "ok"
+    deleted: bool = True
+
+
 class McpCredentialsResponse(BaseModel):
     account_id: str
     mcp_url: str
@@ -350,12 +366,12 @@ async def refresh_access_token(
     )
 
 
-@router.post("/auth/logout")
+@router.post("/auth/logout", response_model=StatusResponse)
 async def logout(
     body: LogoutRequest | None = None,
     principal: SyncPrincipal = Depends(require_sync_principal),
     session: AsyncSession = Depends(get_db_session),
-) -> dict[str, object]:
+) -> StatusResponse:
     ts = now_ms()
     if body and body.refresh_token and body.refresh_token.strip():
         await session.execute(
@@ -377,7 +393,7 @@ async def logout(
             .values(revoked_at=ts)
         )
     await session.commit()
-    return {"status": "ok"}
+    return StatusResponse(status="ok")
 
 
 @router.get("/mcp/credentials", response_model=McpCredentialsResponse)
@@ -461,11 +477,11 @@ async def rotate_mcp_credentials(
     )
 
 
-@router.delete("/account/data")
+@router.delete("/account/data", response_model=ClearAccountDataResponse)
 async def clear_account_data(
     principal: SyncPrincipal = Depends(require_sync_principal),
     session: AsyncSession = Depends(get_db_session),
-) -> dict[str, object]:
+) -> ClearAccountDataResponse:
     """Deletes all cached health records, events, device snapshots, and delivery receipts."""
     rec_res = await session.execute(
         delete(HealthRecord).where(HealthRecord.account_id == principal.account_id)
@@ -483,23 +499,23 @@ async def clear_account_data(
         .values(events_purged_before_id=0, updated_at=now_ms())
     )
     await session.commit()
-    return {
-        "status": "ok",
-        "deleted_records": int(rec_res.rowcount or 0),
-        "deleted_events": int(evt_res.rowcount or 0),
-        "deleted_devices": int(dev_res.rowcount or 0),
-    }
+    return ClearAccountDataResponse(
+        status="ok",
+        deleted_records=int(rec_res.rowcount or 0),
+        deleted_events=int(evt_res.rowcount or 0),
+        deleted_devices=int(dev_res.rowcount or 0),
+    )
 
 
-@router.delete("/account")
+@router.delete("/account", response_model=DeleteAccountResponse)
 async def delete_account(
     principal: SyncPrincipal = Depends(require_sync_principal),
     session: AsyncSession = Depends(get_db_session),
-) -> dict[str, object]:
+) -> DeleteAccountResponse:
     """Physically deletes the account and cascade-deletes all associated data and tokens."""
     # Delete child tables explicitly as well so behavior stays identical across SQL backends.
     for model in (HealthRecord, HealthEvent, DeviceSnapshot, Delivery, McpToken, RefreshToken):
         await session.execute(delete(model).where(model.account_id == principal.account_id))
     await session.execute(delete(Account).where(Account.id == principal.account_id))
     await session.commit()
-    return {"status": "ok", "deleted": True}
+    return DeleteAccountResponse(status="ok", deleted=True)

@@ -1,0 +1,65 @@
+name: CI
+
+on:
+  push:
+    branches: ["main"]
+  pull_request:
+    branches: ["main"]
+
+permissions:
+  contents: read
+
+jobs:
+  lint-test-contract:
+    name: Lint, Test & OpenAPI Snapshot
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.12"
+          enable-cache: true
+
+      - name: Install dependencies
+        run: uv sync --frozen --group dev
+
+      - name: Lint with ruff
+        run: uv run ruff check app tests scripts
+
+      - name: Verify OpenAPI v1 snapshot is up to date
+        run: uv run python scripts/export_openapi.py --check
+
+      - name: Run pytest (includes golden contract guard)
+        run: uv run pytest -q
+
+  openapi-breaking:
+    name: OpenAPI v1 Breaking Change Guard
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Fetch base branch snapshot
+        id: base_spec
+        run: |
+          git fetch --depth=1 origin "${GITHUB_BASE_REF}"
+          if git cat-file -e "origin/${GITHUB_BASE_REF}:contracts/openapi.v1.json" 2>/dev/null; then
+            git show "origin/${GITHUB_BASE_REF}:contracts/openapi.v1.json" > .oasdiff-base-openapi.json
+            echo "exists=true" >> "${GITHUB_OUTPUT}"
+          else
+            echo "Base branch does not contain contracts/openapi.v1.json yet; skipping diff."
+            echo "exists=false" >> "${GITHUB_OUTPUT}"
+          fi
+
+      - name: Check breaking changes with oasdiff
+        if: steps.base_spec.outputs.exists == 'true'
+        uses: oasdiff/oasdiff-action/breaking@v0
+        with:
+          base: .oasdiff-base-openapi.json
+          revision: contracts/openapi.v1.json
+          fail-on: ERR
+
+      - name: Clean temporary base snapshot
+        if: always()
+        run: rm -f .oasdiff-base-openapi.json

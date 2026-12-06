@@ -1,0 +1,167 @@
+{
+  "schema_version": 1,
+  "delivery_id": "golden:live:2026-12-06:001",
+  "mode": "live",
+  "timezone": "Asia/Shanghai",
+  "sent_at": "2026-12-06T09:00:00+08:00",
+  "records": [
+    {
+      "record_type": "daily_summary",
+      "record_key": "daily:2026-12-06",
+      "local_date": "2026-12-06",
+      "recorded_at": "2026-12-06T09:00:00+08:00",
+      "payload": {
+        "steps": 6420,
+        "distance_m": 4850.5,
+        "active_kcal": 310,
+        "total_kcal": 1820,
+        "resting_kcal": 1510,
+        "active_minutes": 42,
+        "resting_hr": 56,
+        "avg_hr": 71.4,
+        "min_hr": 50,
+        "max_hr": 154,
+        "hrv_rmssd_ms": 62,
+        "spo2_avg": 98,
+        "spo2_min": 95,
+        "stress_avg": 34,
+        "hydration_liters": 1.6,
+        "elevation_gained_m": 45.0,
+        "respiratory_rate_bpm": 14.5,
+        "vo2_max": 48.2
+      }
+    },
+    {
+      "record_type": "sleep_session",
+      "record_key": "sleep:slp1",
+      "local_date": "2026-12-06",
+      "recorded_at": "2026-12-06T06:50:00+08:00",
+      "payload": {
+        "start_time": "2026-12-06T00:10:00+08:00",
+        "end_time": "2026-12-06T06:50:00+08:00",
+        "is_nap": false,
+        "total_sleep_minutes": 390,
+        "deep_minutes": 100,
+        "light_minutes": 180,
+        "rem_minutes": 110,
+        "awake_minutes": 10,
+        "awake_count": 1,
+        "sleep_hr_avg": 54.0,
+        "sleep_hr_min": 49,
+        "sleep_hr_max": 68,
+        "data_origin": "pkg.band"
+      }
+    },
+    {
+      "record_type": "body_composition",
+      "record_key": "body:w1",
+      "local_date": "2026-12-06",
+      "recorded_at": "2026-12-06T07:05:00+08:00",
+      "payload": {
+        "time": "2026-12-06T07:05:00+08:00",
+        "weight_kg": 72.0,
+        "bmi": 22.2,
+        "body_fat_percent": 18.2,
+        "body_fat_trend_percent": 18.4,
+        "lean_body_mass_kg": 58.9,
+        "muscle_mass_kg": 55.6,
+        "body_water_percent": 59.5,
+        "body_water_mass_kg": 42.84,
+        "bone_mass_kg": 3.1,
+        "bmr_kcal": 1680,
+        "impedance_ohm": 492,
+        "was_stabilized": true,
+        "calibration_waist_cm": 80.5,
+        "source": "scale_calibrated"
+      }
+    },
+    {
+      "record_type": "exercise_session",
+      "record_key": "ex:ex1",
+      "local_date": "2026-12-06",
+      "recorded_at": "2026-12-06T07:15:00+08:00",
+      "payload": {
+        "category": "running",
+        "exercise_type": 56,
+        "title": "Morning Run",
+        "start_time": "2026-12-06T07:15:00+08:00",
+        "end_time": "2026-12-06T07:45:00+08:00",
+        "duration_minutes": 30,
+        "active_calories_kcal": 310,
+        "distance_meters": 5000.0,
+        "avg_pace_sec_per_km": 360,
+        "avg_heart_rate": 146,
+        "max_heart_rate": 165,
+        "has_gps_route_locally": true,
+        "hr_zones_minutes": {
+          "z1_warmup": 3.0,
+          "z2_fat_burn": 10.0,
+          "z3_aerobic": 12.0,
+          "z4_threshold": 5.0,
+          "z5_max": 0.0
+        },
+        "data_origin": "pkg.run"
+      }
+    },
+    {
+      "record_type": "vital_point",
+      "record_key": "vital:bp:1",
+      "local_date": "2026-12-06",
+      "recorded_at": "2026-12-06T07:10:00+08:00",
+      "payload": {
+        "vital_type": "blood_pressure",
+        "systolic_mmhg": 118.0,
+        "diastolic_mmhg": 76.0,
+        "data_origin": "pkg.cuff"
+      }
+    },
+    {
+      "record_type": "vital_point",
+      "record_key": "vital:skin:1",
+      "local_date": "2026-12-06",
+      "recorded_at": "2026-12-06T06:00:00+08:00",
+      "payload": {
+        "vital_type": "skin_temperature",
+        "start_time": "2026-12-06T00:00:00+08:00",
+        "end_time": "2026-12-06T06:00:00+08:00",
+        "baseline_celsius": 33.4,
+        "value": 33.4,
+        "delta_avg_celsius": 0.2,
+        "delta_min_celsius": -0.1,
+        "delta_max_celsius": 0.4,
+        "data_origin": "pkg.band"
+      }
+    }
+  ],
+  "deletions": [
+    {
+      "record_type": "vital_point",
+      "record_key": "vital:obsolete:0"
+    }
+  ],
+  "events": [
+    {
+      "client_event_id": "evt:scale:2026-12-06T07:05:00+08:00",
+      "event_type": "scale_weighed",
+      "local_date": "2026-12-06",
+      "occurred_at": "2026-12-06T07:05:00+08:00",
+      "device": {
+        "name": "Mi Scale",
+        "type": "scale"
+      },
+      "payload": {
+        "weight_kg": 72.0,
+        "body_fat_percent": 18.2
+      }
+    }
+  ],
+  "devices": [
+    {
+      "device_key": "hash_a1b2c3d4",
+      "name": "Honor Band 10",
+      "type": "band",
+      "battery_percent": 82,
+      "state": "connected"
+    }
+  ]
+}

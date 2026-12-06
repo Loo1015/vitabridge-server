@@ -6,6 +6,7 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
+from fastapi.openapi.utils import get_openapi
 from fastapi.responses import JSONResponse
 from starlette.middleware.base import BaseHTTPMiddleware
 
@@ -15,6 +16,7 @@ from app.config import Settings, get_settings
 from app.crypto import PayloadCipher, PayloadCryptoError
 from app.db.session import Database
 from app.ingest.router import router as ingest_router
+from app.ingest.schemas import IngestRequest
 from app.mcp_server.rest_router import router as health_router
 from app.mcp_server.server import build_mcp_asgi_app, build_mcp_server
 from app.state import AppRuntime
@@ -156,6 +158,44 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(ingest_router)
     app.include_router(health_router)
     app.mount("/mcp", mcp_asgi)
+
+    def custom_openapi() -> dict[str, object]:
+        if app.openapi_schema is not None:
+            return app.openapi_schema
+        schema = get_openapi(
+            title=app.title,
+            version=app.version,
+            description=app.description,
+            routes=app.routes,
+        )
+        # /v1/ingest streams raw request bytes to enforce bounded anti-zip-bomb gzip
+        # decompression, so register IngestRequest explicitly for OpenAPI and oasdiff.
+        ingest_schema = IngestRequest.model_json_schema(
+            ref_template="#/components/schemas/{model}"
+        )
+        defs = ingest_schema.pop("$defs", {})
+        components = schema.setdefault("components", {}).setdefault("schemas", {})
+        for def_name, def_schema in sorted(defs.items()):
+            components[def_name] = def_schema
+        components["IngestRequest"] = ingest_schema
+        ingest_post = schema.get("paths", {}).get("/v1/ingest", {}).get("post")
+        if isinstance(ingest_post, dict):
+            ingest_post["requestBody"] = {
+                "required": True,
+                "description": (
+                    "Batch health ingest envelope (supports optional Content-Encoding: gzip; "
+                    "max 1 MiB compressed/decompressed, max 500 items per request)."
+                ),
+                "content": {
+                    "application/json": {
+                        "schema": {"$ref": "#/components/schemas/IngestRequest"}
+                    }
+                },
+            }
+        app.openapi_schema = schema
+        return schema
+
+    app.openapi = custom_openapi  # type: ignore[method-assign]
 
     return app
 

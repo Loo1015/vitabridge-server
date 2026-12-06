@@ -1,0 +1,1860 @@
+{
+  "components": {
+    "schemas": {
+      "ClearAccountDataResponse": {
+        "properties": {
+          "deleted_devices": {
+            "title": "Deleted Devices",
+            "type": "integer"
+          },
+          "deleted_events": {
+            "title": "Deleted Events",
+            "type": "integer"
+          },
+          "deleted_records": {
+            "title": "Deleted Records",
+            "type": "integer"
+          },
+          "status": {
+            "default": "ok",
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "deleted_records",
+          "deleted_events",
+          "deleted_devices"
+        ],
+        "title": "ClearAccountDataResponse",
+        "type": "object"
+      },
+      "DeleteAccountResponse": {
+        "properties": {
+          "deleted": {
+            "default": true,
+            "title": "Deleted",
+            "type": "boolean"
+          },
+          "status": {
+            "default": "ok",
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "title": "DeleteAccountResponse",
+        "type": "object"
+      },
+      "HTTPValidationError": {
+        "properties": {
+          "detail": {
+            "items": {
+              "$ref": "#/components/schemas/ValidationError"
+            },
+            "title": "Detail",
+            "type": "array"
+          }
+        },
+        "title": "HTTPValidationError",
+        "type": "object"
+      },
+      "IngestDeletionItem": {
+        "properties": {
+          "record_key": {
+            "maxLength": 192,
+            "minLength": 1,
+            "title": "Record Key",
+            "type": "string"
+          },
+          "record_type": {
+            "anyOf": [
+              {
+                "enum": [
+                  "daily_summary",
+                  "sleep_session",
+                  "body_composition",
+                  "exercise_session",
+                  "vital_point"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Record Type"
+          }
+        },
+        "required": [
+          "record_key"
+        ],
+        "title": "IngestDeletionItem",
+        "type": "object"
+      },
+      "IngestDeviceItem": {
+        "properties": {
+          "battery_percent": {
+            "anyOf": [
+              {
+                "maximum": 100,
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Battery Percent"
+          },
+          "device_key": {
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Device Key",
+            "type": "string"
+          },
+          "name": {
+            "default": "",
+            "maxLength": 120,
+            "title": "Name",
+            "type": "string"
+          },
+          "state": {
+            "default": "unknown",
+            "maxLength": 32,
+            "title": "State",
+            "type": "string"
+          },
+          "type": {
+            "default": "unknown",
+            "maxLength": 48,
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "device_key"
+        ],
+        "title": "IngestDeviceItem",
+        "type": "object"
+      },
+      "IngestEventItem": {
+        "properties": {
+          "client_event_id": {
+            "maxLength": 192,
+            "minLength": 1,
+            "title": "Client Event Id",
+            "type": "string"
+          },
+          "device": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Device"
+          },
+          "event_type": {
+            "enum": [
+              "scale_weighed",
+              "morning_wakeup",
+              "device_synced",
+              "test_ping"
+            ],
+            "title": "Event Type",
+            "type": "string"
+          },
+          "local_date": {
+            "maxLength": 10,
+            "minLength": 10,
+            "title": "Local Date",
+            "type": "string"
+          },
+          "occurred_at": {
+            "maxLength": 64,
+            "minLength": 10,
+            "title": "Occurred At",
+            "type": "string"
+          },
+          "payload": {
+            "additionalProperties": true,
+            "title": "Payload",
+            "type": "object"
+          }
+        },
+        "required": [
+          "client_event_id",
+          "event_type",
+          "local_date",
+          "occurred_at"
+        ],
+        "title": "IngestEventItem",
+        "type": "object"
+      },
+      "IngestRecordItem": {
+        "properties": {
+          "local_date": {
+            "maxLength": 10,
+            "minLength": 10,
+            "title": "Local Date",
+            "type": "string"
+          },
+          "payload": {
+            "additionalProperties": true,
+            "title": "Payload",
+            "type": "object"
+          },
+          "record_key": {
+            "maxLength": 192,
+            "minLength": 1,
+            "title": "Record Key",
+            "type": "string"
+          },
+          "record_type": {
+            "enum": [
+              "daily_summary",
+              "sleep_session",
+              "body_composition",
+              "exercise_session",
+              "vital_point"
+            ],
+            "title": "Record Type",
+            "type": "string"
+          },
+          "recorded_at": {
+            "maxLength": 64,
+            "minLength": 10,
+            "title": "Recorded At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "record_type",
+          "record_key",
+          "local_date",
+          "recorded_at"
+        ],
+        "title": "IngestRecordItem",
+        "type": "object"
+      },
+      "IngestRequest": {
+        "properties": {
+          "deletions": {
+            "items": {
+              "$ref": "#/components/schemas/IngestDeletionItem"
+            },
+            "title": "Deletions",
+            "type": "array"
+          },
+          "delivery_id": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Delivery Id",
+            "type": "string"
+          },
+          "devices": {
+            "items": {
+              "$ref": "#/components/schemas/IngestDeviceItem"
+            },
+            "title": "Devices",
+            "type": "array"
+          },
+          "events": {
+            "items": {
+              "$ref": "#/components/schemas/IngestEventItem"
+            },
+            "title": "Events",
+            "type": "array"
+          },
+          "mode": {
+            "default": "live",
+            "enum": [
+              "live",
+              "backfill"
+            ],
+            "title": "Mode",
+            "type": "string"
+          },
+          "records": {
+            "items": {
+              "$ref": "#/components/schemas/IngestRecordItem"
+            },
+            "title": "Records",
+            "type": "array"
+          },
+          "schema_version": {
+            "default": 1,
+            "maximum": 1,
+            "minimum": 1,
+            "title": "Schema Version",
+            "type": "integer"
+          },
+          "sent_at": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Sent At"
+          },
+          "timezone": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Timezone"
+          }
+        },
+        "required": [
+          "delivery_id"
+        ],
+        "title": "IngestRequest",
+        "type": "object"
+      },
+      "IngestResponse": {
+        "properties": {
+          "accepted_events": {
+            "title": "Accepted Events",
+            "type": "integer"
+          },
+          "accepted_records": {
+            "title": "Accepted Records",
+            "type": "integer"
+          },
+          "active_record_count": {
+            "title": "Active Record Count",
+            "type": "integer"
+          },
+          "deduplicated": {
+            "title": "Deduplicated",
+            "type": "boolean"
+          },
+          "deleted_records": {
+            "title": "Deleted Records",
+            "type": "integer"
+          },
+          "delivery_id": {
+            "title": "Delivery Id",
+            "type": "string"
+          },
+          "ignored_events": {
+            "title": "Ignored Events",
+            "type": "integer"
+          },
+          "max_records_per_account": {
+            "title": "Max Records Per Account",
+            "type": "integer"
+          },
+          "mode": {
+            "title": "Mode",
+            "type": "string"
+          },
+          "retention_days": {
+            "title": "Retention Days",
+            "type": "integer"
+          },
+          "status": {
+            "default": "ok",
+            "title": "Status",
+            "type": "string"
+          },
+          "updated_devices": {
+            "title": "Updated Devices",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "delivery_id",
+          "mode",
+          "deduplicated",
+          "accepted_records",
+          "deleted_records",
+          "accepted_events",
+          "ignored_events",
+          "updated_devices",
+          "retention_days",
+          "active_record_count",
+          "max_records_per_account"
+        ],
+        "title": "IngestResponse",
+        "type": "object"
+      },
+      "LoginRequest": {
+        "properties": {
+          "account_id": {
+            "maxLength": 64,
+            "minLength": 4,
+            "title": "Account Id",
+            "type": "string"
+          },
+          "device_label": {
+            "default": "Android",
+            "maxLength": 120,
+            "title": "Device Label",
+            "type": "string"
+          },
+          "recovery_code": {
+            "maxLength": 256,
+            "minLength": 8,
+            "title": "Recovery Code",
+            "type": "string"
+          }
+        },
+        "required": [
+          "account_id",
+          "recovery_code"
+        ],
+        "title": "LoginRequest",
+        "type": "object"
+      },
+      "LoginResponse": {
+        "properties": {
+          "access_expires_in": {
+            "title": "Access Expires In",
+            "type": "integer"
+          },
+          "access_token": {
+            "title": "Access Token",
+            "type": "string"
+          },
+          "account_id": {
+            "title": "Account Id",
+            "type": "string"
+          },
+          "backfill_retention_days": {
+            "title": "Backfill Retention Days",
+            "type": "integer"
+          },
+          "encryption_enabled": {
+            "title": "Encryption Enabled",
+            "type": "boolean"
+          },
+          "mcp_token_prefix": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mcp Token Prefix"
+          },
+          "mcp_url": {
+            "title": "Mcp Url",
+            "type": "string"
+          },
+          "refresh_token": {
+            "title": "Refresh Token",
+            "type": "string"
+          },
+          "rest_base_url": {
+            "title": "Rest Base Url",
+            "type": "string"
+          },
+          "rest_guide_url": {
+            "title": "Rest Guide Url",
+            "type": "string"
+          },
+          "retention_days": {
+            "title": "Retention Days",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "account_id",
+          "access_token",
+          "access_expires_in",
+          "refresh_token",
+          "mcp_token_prefix",
+          "mcp_url",
+          "rest_base_url",
+          "rest_guide_url",
+          "retention_days",
+          "backfill_retention_days",
+          "encryption_enabled"
+        ],
+        "title": "LoginResponse",
+        "type": "object"
+      },
+      "LogoutRequest": {
+        "properties": {
+          "refresh_token": {
+            "anyOf": [
+              {
+                "maxLength": 256,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Refresh Token"
+          }
+        },
+        "title": "LogoutRequest",
+        "type": "object"
+      },
+      "McpCredentialsResponse": {
+        "properties": {
+          "account_id": {
+            "title": "Account Id",
+            "type": "string"
+          },
+          "active_record_count": {
+            "title": "Active Record Count",
+            "type": "integer"
+          },
+          "available_from": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Available From"
+          },
+          "available_to": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Available To"
+          },
+          "backfill_retention_days": {
+            "title": "Backfill Retention Days",
+            "type": "integer"
+          },
+          "encryption_enabled": {
+            "title": "Encryption Enabled",
+            "type": "boolean"
+          },
+          "last_used_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Used At"
+          },
+          "max_records_per_account": {
+            "title": "Max Records Per Account",
+            "type": "integer"
+          },
+          "mcp_token_prefix": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mcp Token Prefix"
+          },
+          "mcp_url": {
+            "title": "Mcp Url",
+            "type": "string"
+          },
+          "rest_base_url": {
+            "title": "Rest Base Url",
+            "type": "string"
+          },
+          "rest_guide_url": {
+            "title": "Rest Guide Url",
+            "type": "string"
+          },
+          "retention_days": {
+            "title": "Retention Days",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "account_id",
+          "mcp_url",
+          "rest_base_url",
+          "rest_guide_url",
+          "mcp_token_prefix",
+          "last_used_at",
+          "retention_days",
+          "backfill_retention_days",
+          "encryption_enabled",
+          "active_record_count",
+          "max_records_per_account",
+          "available_from",
+          "available_to"
+        ],
+        "title": "McpCredentialsResponse",
+        "type": "object"
+      },
+      "RefreshRequest": {
+        "properties": {
+          "refresh_token": {
+            "maxLength": 256,
+            "minLength": 12,
+            "title": "Refresh Token",
+            "type": "string"
+          }
+        },
+        "required": [
+          "refresh_token"
+        ],
+        "title": "RefreshRequest",
+        "type": "object"
+      },
+      "RefreshResponse": {
+        "properties": {
+          "access_expires_in": {
+            "title": "Access Expires In",
+            "type": "integer"
+          },
+          "access_token": {
+            "title": "Access Token",
+            "type": "string"
+          },
+          "account_id": {
+            "title": "Account Id",
+            "type": "string"
+          },
+          "refresh_token": {
+            "title": "Refresh Token",
+            "type": "string"
+          }
+        },
+        "required": [
+          "account_id",
+          "access_token",
+          "access_expires_in",
+          "refresh_token"
+        ],
+        "title": "RefreshResponse",
+        "type": "object"
+      },
+      "RegisterRequest": {
+        "properties": {
+          "device_label": {
+            "default": "Android",
+            "maxLength": 120,
+            "title": "Device Label",
+            "type": "string"
+          },
+          "invite_code": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Invite Code"
+          },
+          "timezone": {
+            "default": "UTC",
+            "maxLength": 64,
+            "title": "Timezone",
+            "type": "string"
+          }
+        },
+        "title": "RegisterRequest",
+        "type": "object"
+      },
+      "RegisterResponse": {
+        "properties": {
+          "access_expires_in": {
+            "title": "Access Expires In",
+            "type": "integer"
+          },
+          "access_token": {
+            "title": "Access Token",
+            "type": "string"
+          },
+          "account_id": {
+            "title": "Account Id",
+            "type": "string"
+          },
+          "backfill_retention_days": {
+            "title": "Backfill Retention Days",
+            "type": "integer"
+          },
+          "encryption_enabled": {
+            "title": "Encryption Enabled",
+            "type": "boolean"
+          },
+          "mcp_token": {
+            "title": "Mcp Token",
+            "type": "string"
+          },
+          "mcp_token_prefix": {
+            "title": "Mcp Token Prefix",
+            "type": "string"
+          },
+          "mcp_url": {
+            "title": "Mcp Url",
+            "type": "string"
+          },
+          "recovery_code": {
+            "title": "Recovery Code",
+            "type": "string"
+          },
+          "refresh_token": {
+            "title": "Refresh Token",
+            "type": "string"
+          },
+          "rest_base_url": {
+            "title": "Rest Base Url",
+            "type": "string"
+          },
+          "rest_guide_url": {
+            "title": "Rest Guide Url",
+            "type": "string"
+          },
+          "retention_days": {
+            "title": "Retention Days",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "account_id",
+          "recovery_code",
+          "access_token",
+          "access_expires_in",
+          "refresh_token",
+          "mcp_token",
+          "mcp_token_prefix",
+          "mcp_url",
+          "rest_base_url",
+          "rest_guide_url",
+          "retention_days",
+          "backfill_retention_days",
+          "encryption_enabled"
+        ],
+        "title": "RegisterResponse",
+        "type": "object"
+      },
+      "RotateMcpResponse": {
+        "properties": {
+          "mcp_token": {
+            "title": "Mcp Token",
+            "type": "string"
+          },
+          "mcp_token_prefix": {
+            "title": "Mcp Token Prefix",
+            "type": "string"
+          },
+          "mcp_url": {
+            "title": "Mcp Url",
+            "type": "string"
+          },
+          "rest_base_url": {
+            "title": "Rest Base Url",
+            "type": "string"
+          },
+          "rest_guide_url": {
+            "title": "Rest Guide Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "mcp_token",
+          "mcp_token_prefix",
+          "mcp_url",
+          "rest_base_url",
+          "rest_guide_url"
+        ],
+        "title": "RotateMcpResponse",
+        "type": "object"
+      },
+      "StatusResponse": {
+        "properties": {
+          "status": {
+            "default": "ok",
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "title": "StatusResponse",
+        "type": "object"
+      },
+      "ValidationError": {
+        "properties": {
+          "ctx": {
+            "title": "Context",
+            "type": "object"
+          },
+          "input": {
+            "title": "Input"
+          },
+          "loc": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                }
+              ]
+            },
+            "title": "Location",
+            "type": "array"
+          },
+          "msg": {
+            "title": "Message",
+            "type": "string"
+          },
+          "type": {
+            "title": "Error Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "loc",
+          "msg",
+          "type"
+        ],
+        "title": "ValidationError",
+        "type": "object"
+      }
+    }
+  },
+  "info": {
+    "description": "Open-source anonymous rolling hot-cache server for VitaBridge exposing read-only REST APIs (/v1/health/*) and stateless remote MCP (/mcp). HTTPS transport + optional AES-256-GCM database payload encryption at rest (NOT end-to-end encrypted).",
+    "title": "VitaBridge Server",
+    "version": "0.1.0"
+  },
+  "openapi": "3.1.0",
+  "paths": {
+    "/healthz": {
+      "get": {
+        "operationId": "healthz_healthz_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Healthz Healthz Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Healthz",
+        "tags": [
+          "system"
+        ]
+      }
+    },
+    "/v1/account": {
+      "delete": {
+        "description": "Physically deletes the account and cascade-deletes all associated data and tokens.",
+        "operationId": "delete_account_v1_account_delete",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeleteAccountResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Delete Account",
+        "tags": [
+          "auth-and-account"
+        ]
+      }
+    },
+    "/v1/account/data": {
+      "delete": {
+        "description": "Deletes all cached health records, events, device snapshots, and delivery receipts.",
+        "operationId": "clear_account_data_v1_account_data_delete",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClearAccountDataResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Clear Account Data",
+        "tags": [
+          "auth-and-account"
+        ]
+      }
+    },
+    "/v1/auth/login": {
+      "post": {
+        "operationId": "login_with_recovery_code_v1_auth_login_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LoginRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LoginResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Login With Recovery Code",
+        "tags": [
+          "auth-and-account"
+        ]
+      }
+    },
+    "/v1/auth/logout": {
+      "post": {
+        "operationId": "logout_v1_auth_logout_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/LogoutRequest"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StatusResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Logout",
+        "tags": [
+          "auth-and-account"
+        ]
+      }
+    },
+    "/v1/auth/refresh": {
+      "post": {
+        "operationId": "refresh_access_token_v1_auth_refresh_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RefreshRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefreshResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Refresh Access Token",
+        "tags": [
+          "auth-and-account"
+        ]
+      }
+    },
+    "/v1/auth/register": {
+      "post": {
+        "operationId": "register_anonymous_account_v1_auth_register_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RegisterRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RegisterResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Register Anonymous Account",
+        "tags": [
+          "auth-and-account"
+        ]
+      }
+    },
+    "/v1/health/body-composition": {
+      "get": {
+        "operationId": "rest_body_composition_v1_health_body_composition_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "days",
+            "required": false,
+            "schema": {
+              "default": 30,
+              "maximum": 3650,
+              "minimum": 1,
+              "title": "Days",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "start_date",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Start Date"
+            }
+          },
+          {
+            "in": "query",
+            "name": "end_date",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "End Date"
+            }
+          },
+          {
+            "in": "query",
+            "name": "granularity",
+            "required": false,
+            "schema": {
+              "default": "auto",
+              "enum": [
+                "auto",
+                "day",
+                "week",
+                "month"
+              ],
+              "title": "Granularity",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Rest Body Composition V1 Health Body Composition Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Rest Body Composition",
+        "tags": [
+          "health-read"
+        ]
+      }
+    },
+    "/v1/health/devices": {
+      "get": {
+        "operationId": "rest_devices_v1_health_devices_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Rest Devices V1 Health Devices Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Rest Devices",
+        "tags": [
+          "health-read"
+        ]
+      }
+    },
+    "/v1/health/events": {
+      "get": {
+        "operationId": "rest_events_v1_health_events_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cursor"
+            }
+          },
+          {
+            "in": "query",
+            "name": "since",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 64,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Since"
+            }
+          },
+          {
+            "in": "query",
+            "name": "types",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 256,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Types"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 20,
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Rest Events V1 Health Events Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Rest Events",
+        "tags": [
+          "health-read"
+        ]
+      }
+    },
+    "/v1/health/guide": {
+      "get": {
+        "description": "Public self-describing guide so AI assistants without MCP can call read-only REST APIs.",
+        "operationId": "health_api_guide_v1_health_guide_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "format",
+            "required": false,
+            "schema": {
+              "default": "markdown",
+              "enum": [
+                "markdown",
+                "json"
+              ],
+              "title": "Format",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Health Api Guide",
+        "tags": [
+          "health-read"
+        ]
+      }
+    },
+    "/v1/health/overview": {
+      "get": {
+        "operationId": "rest_overview_v1_health_overview_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "days",
+            "required": false,
+            "schema": {
+              "default": 7,
+              "maximum": 3650,
+              "minimum": 1,
+              "title": "Days",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "start_date",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Start Date"
+            }
+          },
+          {
+            "in": "query",
+            "name": "end_date",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "End Date"
+            }
+          },
+          {
+            "in": "query",
+            "name": "granularity",
+            "required": false,
+            "schema": {
+              "default": "auto",
+              "enum": [
+                "auto",
+                "day",
+                "week",
+                "month"
+              ],
+              "title": "Granularity",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Rest Overview V1 Health Overview Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Rest Overview",
+        "tags": [
+          "health-read"
+        ]
+      }
+    },
+    "/v1/health/sleep": {
+      "get": {
+        "operationId": "rest_sleep_v1_health_sleep_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "days",
+            "required": false,
+            "schema": {
+              "default": 14,
+              "maximum": 3650,
+              "minimum": 1,
+              "title": "Days",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "start_date",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Start Date"
+            }
+          },
+          {
+            "in": "query",
+            "name": "end_date",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "End Date"
+            }
+          },
+          {
+            "in": "query",
+            "name": "include_naps",
+            "required": false,
+            "schema": {
+              "default": true,
+              "title": "Include Naps",
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "granularity",
+            "required": false,
+            "schema": {
+              "default": "auto",
+              "enum": [
+                "auto",
+                "day",
+                "week",
+                "month"
+              ],
+              "title": "Granularity",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Rest Sleep V1 Health Sleep Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Rest Sleep",
+        "tags": [
+          "health-read"
+        ]
+      }
+    },
+    "/v1/health/vitals": {
+      "get": {
+        "operationId": "rest_vitals_v1_health_vitals_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "metric",
+            "required": true,
+            "schema": {
+              "maxLength": 48,
+              "minLength": 1,
+              "title": "Metric",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "days",
+            "required": false,
+            "schema": {
+              "default": 30,
+              "maximum": 3650,
+              "minimum": 1,
+              "title": "Days",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "start_date",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Start Date"
+            }
+          },
+          {
+            "in": "query",
+            "name": "end_date",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "End Date"
+            }
+          },
+          {
+            "in": "query",
+            "name": "granularity",
+            "required": false,
+            "schema": {
+              "default": "auto",
+              "enum": [
+                "auto",
+                "day",
+                "week",
+                "month"
+              ],
+              "title": "Granularity",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Rest Vitals V1 Health Vitals Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Rest Vitals",
+        "tags": [
+          "health-read"
+        ]
+      }
+    },
+    "/v1/health/workouts": {
+      "get": {
+        "operationId": "rest_workouts_v1_health_workouts_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "days",
+            "required": false,
+            "schema": {
+              "default": 14,
+              "maximum": 3650,
+              "minimum": 1,
+              "title": "Days",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "start_date",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Start Date"
+            }
+          },
+          {
+            "in": "query",
+            "name": "end_date",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "End Date"
+            }
+          },
+          {
+            "in": "query",
+            "name": "category",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 64,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Category"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "granularity",
+            "required": false,
+            "schema": {
+              "default": "auto",
+              "enum": [
+                "auto",
+                "day",
+                "week",
+                "month"
+              ],
+              "title": "Granularity",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Rest Workouts V1 Health Workouts Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Rest Workouts",
+        "tags": [
+          "health-read"
+        ]
+      }
+    },
+    "/v1/ingest": {
+      "post": {
+        "operationId": "ingest_batch_v1_ingest_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/IngestRequest"
+              }
+            }
+          },
+          "description": "Batch health ingest envelope (supports optional Content-Encoding: gzip; max 1 MiB compressed/decompressed, max 500 items per request).",
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IngestResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Ingest Batch",
+        "tags": [
+          "ingest"
+        ]
+      }
+    },
+    "/v1/mcp/credentials": {
+      "get": {
+        "operationId": "get_mcp_credentials_v1_mcp_credentials_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/McpCredentialsResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Get Mcp Credentials",
+        "tags": [
+          "auth-and-account"
+        ]
+      }
+    },
+    "/v1/mcp/credentials/rotate": {
+      "post": {
+        "operationId": "rotate_mcp_credentials_v1_mcp_credentials_rotate_post",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RotateMcpResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Rotate Mcp Credentials",
+        "tags": [
+          "auth-and-account"
+        ]
+      }
+    }
+  }
+}
