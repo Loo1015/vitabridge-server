@@ -15,7 +15,7 @@ services:
       # Do NOT upload this volume to unencrypted cloud backups.
       - ./data:/app/data
     ports:
-      # Bind localhost only; terminate HTTPS via Caddy/Nginx reverse proxy.
+      # Bind localhost only; terminate HTTPS via Nginx reverse proxy (see nginx.conf.example).
       - "127.0.0.1:8000:8000"
     security_opt:
       - no-new-privileges:true

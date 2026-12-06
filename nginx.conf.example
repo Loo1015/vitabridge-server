@@ -1,0 +1,108 @@
+# Replace api.example.com with your real domain (DNS A/AAAA pointing to this VPS).
+# Place this file in /etc/nginx/sites-available/vitabridge.conf (Debian/Ubuntu, then
+# symlink to /etc/nginx/sites-enabled/) or /etc/nginx/conf.d/vitabridge.conf (RHEL/etc.).
+# Note: both directories are included inside `http { ... }`, so `map` and `log_format`
+# below work directly without editing /etc/nginx/nginx.conf.
+#
+# Privacy-hardened access logging:
+# - Logs `$uri` instead of `$request` / `$request_uri` so ALL query strings (including
+#   optional ?token= if ever enabled) are NEVER written to access logs
+# - Masks client IPs (IPv4 -> /24, IPv6 -> /48)
+# - Never logs Authorization, Cookie, Referer, or request/response bodies
+
+map $remote_addr $vb_masked_ip {
+    '~^(\d+\.\d+\.\d+)\.\d+$'                                  $1.0;
+    '~^([0-9a-fA-F]{1,4}:[0-9a-fA-F]{1,4}:[0-9a-fA-F]{1,4}):'  $1::;
+    '~:'                                                       ::;
+    default                                                    0.0.0.0;
+}
+
+log_format vitabridge_sanitized escape=json
+    '{"ts":"$time_iso8601",'
+    '"ip":"$vb_masked_ip",'
+    '"method":"$request_method",'
+    '"path":"$uri",'
+    '"proto":"$server_protocol",'
+    '"status":$status,'
+    '"bytes":$body_bytes_sent,'
+    '"rt":$request_time,'
+    '"urt":"$upstream_response_time"}';
+
+# HTTP -> HTTPS redirect (keeps ACME HTTP-01 challenge reachable for Certbot renewal).
+server {
+    listen 80;
+    listen [::]:80;
+    server_name api.example.com;
+
+    server_tokens off;
+    access_log /var/log/nginx/vitabridge-access.log vitabridge_sanitized;
+    error_log /var/log/nginx/vitabridge-error.log warn;
+
+    location ^~ /.well-known/acme-challenge/ {
+        root /var/www/certbot;
+        default_type "text/plain";
+        try_files $uri =404;
+    }
+
+    location / {
+        return 301 https://$host$request_uri;
+    }
+}
+
+server {
+    # Compatible with Ubuntu 22.04 (1.18), Debian 12 (1.22), and Ubuntu 24.04 (1.24).
+    # On Nginx >= 1.25.1 you may replace `http2` here with a separate `http2 on;` line.
+    listen 443 ssl http2;
+    listen [::]:443 ssl http2;
+    server_name api.example.com;
+
+    server_tokens off;
+
+    # Issue initial cert before enabling this server block (see README.md):
+    #   sudo certbot certonly --standalone --pre-hook "systemctl stop nginx" --post-hook "systemctl start nginx" -d api.example.com
+    ssl_certificate     /etc/letsencrypt/live/api.example.com/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/api.example.com/privkey.pem;
+    ssl_protocols TLSv1.2 TLSv1.3;
+    ssl_prefer_server_ciphers off;
+    ssl_session_cache shared:VitaBridgeTLS:10m;
+    ssl_session_timeout 1d;
+    ssl_session_tickets off;
+
+    access_log /var/log/nginx/vitabridge-access.log vitabridge_sanitized;
+    error_log /var/log/nginx/vitabridge-error.log warn;
+
+    # Limit body size at the reverse proxy layer as well (matches MAX_INGEST_BYTES=1 MiB).
+    # Incoming `Content-Encoding: gzip` request bodies are forwarded untouched to FastAPI.
+    client_max_body_size 2m;
+
+    gzip on;
+    gzip_vary on;
+    gzip_min_length 512;
+    gzip_types application/json text/markdown text/plain;
+
+    # Ensure security headers are sent even on Nginx error pages without duplicating FastAPI headers.
+    proxy_hide_header X-Content-Type-Options;
+    proxy_hide_header Referrer-Policy;
+    proxy_hide_header X-Robots-Tag;
+    add_header Strict-Transport-Security "max-age=31536000; includeSubDomains" always;
+    add_header X-Content-Type-Options "nosniff" always;
+    add_header Referrer-Policy "no-referrer" always;
+    add_header X-Robots-Tag "noindex, nofollow" always;
+
+    location / {
+        # No trailing slash so exact path + query string pass through unchanged to uvicorn.
+        proxy_pass http://127.0.0.1:8000;
+        proxy_http_version 1.1;
+        proxy_set_header Connection "";
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+
+        # Disable response buffering for clean Streamable HTTP MCP delivery.
+        proxy_buffering off;
+        proxy_connect_timeout 5s;
+        proxy_send_timeout 60s;
+        proxy_read_timeout 60s;
+    }
+}

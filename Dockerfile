@@ -24,5 +24,5 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
     CMD python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/healthz', timeout=3)" || exit 1
 
 # Run without --access-log so uvicorn never emits query strings (e.g. optional ?token=).
-# Reverse proxy (Caddyfile.example) owns sanitized access logs.
+# Reverse proxy (nginx.conf.example) owns sanitized access logs.
 CMD ["uvicorn", "app.main:get_app", "--factory", "--host", "0.0.0.0", "--port", "8000", "--no-access-log", "--proxy-headers", "--forwarded-allow-ips=*"]
