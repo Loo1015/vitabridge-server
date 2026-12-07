@@ -10,6 +10,7 @@ from fastapi.openapi.utils import get_openapi
 from fastapi.responses import JSONResponse
 from starlette.middleware.base import BaseHTTPMiddleware
 
+from app.auth.mailer import Mailer, build_mailer
 from app.auth.router import router as auth_router
 from app.auth.security import SlidingWindowRateLimiter
 from app.config import Settings, get_settings
@@ -49,16 +50,21 @@ class McpPathRewriteMiddleware:
         await self._app(scope, receive, send)
 
 
-def create_app(settings: Settings | None = None) -> FastAPI:
+def create_app(settings: Settings | None = None, *, mailer: Mailer | None = None) -> FastAPI:
     cfg = settings or get_settings()
     cfg.validate_runtime()
     cipher = PayloadCipher.from_env_value(cfg.data_encryption_key)
     db = Database(cfg.database_url)
+    resolved_mailer = mailer if mailer is not None else build_mailer(cfg)
     runtime = AppRuntime(
         settings=cfg,
         db=db,
         cipher=cipher,
         auth_limiter=SlidingWindowRateLimiter(cfg.auth_rate_limit_per_minute, window_seconds=60.0),
+        mailer=resolved_mailer,
+        email_ip_limiter=SlidingWindowRateLimiter(
+            cfg.email_code_ip_max_per_hour, window_seconds=3600.0
+        ),
     )
 
     mcp_server = build_mcp_server(runtime)
@@ -88,9 +94,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         title="VitaBridge Server",
         version="0.1.0",
         description=(
-            "Open-source anonymous rolling hot-cache server for VitaBridge exposing read-only "
-            "REST APIs (/v1/health/*) and stateless remote MCP (/mcp). HTTPS transport + optional "
-            "AES-256-GCM database payload encryption at rest (NOT end-to-end encrypted)."
+            "Open-source rolling hot-cache server for VitaBridge exposing email/password "
+            "(and optional anonymous) accounts, read-only REST APIs (/v1/health/*), and stateless "
+            "remote MCP (/mcp). HTTPS transport + optional AES-256-GCM database payload encryption "
+            "at rest (NOT end-to-end encrypted)."
         ),
         lifespan=lifespan,
     )

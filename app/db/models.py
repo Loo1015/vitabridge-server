@@ -17,18 +17,46 @@ class Base(DeclarativeBase):
 
 
 class Account(Base):
-    """Anonymous minimal account — no email, phone, or real name collected."""
+    """Cloud hot-cache account supporting email+password (default) and optional anonymous mode.
+
+    True-1A privacy: email is NEVER stored as a plaintext searchable column. Lookup uses keyed
+    HMAC-SHA256 `email_hash`, and optional display copy lives inside `email_encrypted`
+    (AES-256-GCM `enc:v1:` when DATA_ENCRYPTION_KEY is configured).
+    """
 
     __tablename__ = "accounts"
 
     id: Mapped[str] = mapped_column(String(64), primary_key=True)
-    recovery_hash: Mapped[str] = mapped_column(String(255), nullable=False)
+    # Empty string for email-only accounts so legacy NOT NULL SQLite tables migrate smoothly.
+    recovery_hash: Mapped[str] = mapped_column(String(255), nullable=False, default="")
+    email_hash: Mapped[str | None] = mapped_column(String(64), nullable=True, unique=True, index=True)
+    email_encrypted: Mapped[str | None] = mapped_column(Text, nullable=True)
+    password_hash: Mapped[str | None] = mapped_column(String(255), nullable=True)
     timezone: Mapped[str] = mapped_column(String(64), nullable=False, default="UTC")
     # Tracks the highest health_events.id purged by TTL cleanup so cursor_expired is accurate
     # even when all older events have been deleted.
     events_purged_before_id: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0)
     created_at: Mapped[int] = mapped_column(BigInteger, nullable=False)
     updated_at: Mapped[int] = mapped_column(BigInteger, nullable=False)
+
+
+class EmailVerificationCode(Base):
+    """Short-lived 6-digit OTP hashes for email registration and password reset."""
+
+    __tablename__ = "email_verification_codes"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    email_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    purpose: Mapped[str] = mapped_column(String(24), nullable=False)  # register | reset_password
+    code_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    attempts: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    expires_at: Mapped[int] = mapped_column(BigInteger, nullable=False, index=True)
+    used_at: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    created_at: Mapped[int] = mapped_column(BigInteger, nullable=False)
+
+    __table_args__ = (
+        Index("ix_evc_email_purpose_created", "email_hash", "purpose", "created_at"),
+    )
 
 
 class RefreshToken(Base):

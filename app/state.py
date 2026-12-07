@@ -6,6 +6,7 @@ from fastapi import Depends, HTTPException, Request, status
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.auth.mailer import Mailer
 from app.auth.security import (
     MCP_TOKEN_PREFIX,
     ReadPrincipal,
@@ -28,6 +29,8 @@ class AppRuntime:
     db: Database
     cipher: PayloadCipher
     auth_limiter: SlidingWindowRateLimiter
+    mailer: Mailer
+    email_ip_limiter: SlidingWindowRateLimiter
 
 
 def get_runtime(request: Request) -> AppRuntime:

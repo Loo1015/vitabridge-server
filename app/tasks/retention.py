@@ -12,6 +12,7 @@ from app.db.models import (
     Account,
     Delivery,
     DeviceSnapshot,
+    EmailVerificationCode,
     HealthEvent,
     HealthRecord,
     RefreshToken,
@@ -28,6 +29,7 @@ class PurgeStats:
     devices_deleted: int
     deliveries_deleted: int
     refresh_tokens_deleted: int
+    verification_codes_deleted: int = 0
 
 
 async def purge_expired_for_account(
@@ -123,6 +125,9 @@ async def purge_all_expired(db: Database, cutoff_ms: int | None = None) -> Purge
             ref_res = await session.execute(
                 delete(RefreshToken).where(RefreshToken.expires_at < ts)
             )
+            otp_res = await session.execute(
+                delete(EmailVerificationCode).where(EmailVerificationCode.expires_at < ts)
+            )
 
     stats = PurgeStats(
         records_deleted=int(rec_res.rowcount or 0),
@@ -130,6 +135,7 @@ async def purge_all_expired(db: Database, cutoff_ms: int | None = None) -> Purge
         devices_deleted=int(dev_res.rowcount or 0),
         deliveries_deleted=int(del_res.rowcount or 0),
         refresh_tokens_deleted=int(ref_res.rowcount or 0),
+        verification_codes_deleted=int(otp_res.rowcount or 0),
     )
     if any(
         (
@@ -138,15 +144,17 @@ async def purge_all_expired(db: Database, cutoff_ms: int | None = None) -> Purge
             stats.devices_deleted,
             stats.deliveries_deleted,
             stats.refresh_tokens_deleted,
+            stats.verification_codes_deleted,
         )
     ):
         LOG.info(
-            "Expired hot-cache rows purged: records=%d events=%d devices=%d deliveries=%d tokens=%d",
+            "Expired hot-cache rows purged: records=%d events=%d devices=%d deliveries=%d tokens=%d otp=%d",
             stats.records_deleted,
             stats.events_deleted,
             stats.devices_deleted,
             stats.deliveries_deleted,
             stats.refresh_tokens_deleted,
+            stats.verification_codes_deleted,
         )
     return stats
 

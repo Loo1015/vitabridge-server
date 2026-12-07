@@ -17,6 +17,7 @@ def _make_settings(tmp_path: Path, **overrides) -> Settings:
         data_encryption_key=secrets.token_hex(32),
         public_base_url="https://api.example.com",
         auth_rate_limit_per_minute=100,
+        auth_allow_anonymous=True,
     )
     defaults.update(overrides)
     return Settings(**defaults)

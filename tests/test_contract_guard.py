@@ -58,6 +58,14 @@ def test_openapi_v1_snapshot_matches_live_app() -> None:
         "RegisterResponse",
         "LoginRequest",
         "LoginResponse",
+        "AuthCapabilitiesResponse",
+        "SendEmailCodeRequest",
+        "SendEmailCodeResponse",
+        "EmailRegisterRequest",
+        "EmailRegisterResponse",
+        "EmailLoginRequest",
+        "EmailLoginResponse",
+        "EmailResetPasswordRequest",
         "RefreshRequest",
         "RefreshResponse",
         "McpCredentialsResponse",
@@ -87,6 +95,7 @@ async def test_golden_ingest_v1_fixture_roundtrip_across_queries(tmp_path: Path)
         jwt_secret="contract-test-secret-key-at-least-32b",
         database_url=f"sqlite+aiosqlite:///{db_file.as_posix()}",
         data_encryption_key="11" * 32,
+        auth_allow_anonymous=True,
     )
     app = create_app(settings)
     async with app.router.lifespan_context(app):

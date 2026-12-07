@@ -110,7 +110,14 @@ async def test_mixed_plain_and_encrypted_rows_coexist_on_disk(tmp_path: Path):
     jwt_secret = "test-jwt-secret-0123456789abcdef0123456789"
 
     # Phase 1: Dev mode (no encryption key) -> stores plaintext JSON row.
-    app_plain = create_app(Settings(database_url=db_url, jwt_secret=jwt_secret, data_encryption_key=""))
+    app_plain = create_app(
+        Settings(
+            database_url=db_url,
+            jwt_secret=jwt_secret,
+            data_encryption_key="",
+            auth_allow_anonymous=True,
+        )
+    )
     async with app_plain.router.lifespan_context(app_plain):
         async with AsyncClient(transport=ASGITransport(app=app_plain), base_url="http://test") as client:
             reg = (await client.post("/v1/auth/register", json={"timezone": "Asia/Shanghai"})).json()
@@ -137,7 +144,14 @@ async def test_mixed_plain_and_encrypted_rows_coexist_on_disk(tmp_path: Path):
 
     # Phase 2: Enable DATA_ENCRYPTION_KEY -> stores enc:v1: row AND reads both rows seamlessly.
     enc_key = secrets.token_hex(32)
-    app_enc = create_app(Settings(database_url=db_url, jwt_secret=jwt_secret, data_encryption_key=enc_key))
+    app_enc = create_app(
+        Settings(
+            database_url=db_url,
+            jwt_secret=jwt_secret,
+            data_encryption_key=enc_key,
+            auth_allow_anonymous=True,
+        )
+    )
     async with app_enc.router.lifespan_context(app_enc):
         async with AsyncClient(transport=ASGITransport(app=app_enc), base_url="http://test") as client:
             r = await client.post(

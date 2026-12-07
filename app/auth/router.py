@@ -1,30 +1,43 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime
+from typing import Literal
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import delete, func, select, update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.auth.mailer import MailDeliveryError
 from app.auth.security import (
+    OTP_CODE_LENGTH,
     SyncPrincipal,
+    compute_email_hash,
     constant_time_equals,
     create_access_token,
     generate_account_id,
     generate_mcp_token,
+    generate_otp_code,
     generate_recovery_code,
     generate_refresh_token,
+    hash_otp_code,
+    hash_password,
     hash_recovery_code,
+    mask_email,
+    normalize_and_validate_email,
     now_ms,
     sha256_hex,
+    verify_password,
     verify_recovery_code,
 )
+from app.crypto import email_aad
 from app.db.models import (
     Account,
     Delivery,
     DeviceSnapshot,
+    EmailVerificationCode,
     HealthEvent,
     HealthRecord,
     McpToken,
@@ -32,6 +45,7 @@ from app.db.models import (
 )
 from app.state import (
     AppRuntime,
+    client_ip,
     enforce_auth_rate_limit,
     get_db_session,
     get_runtime,
@@ -41,6 +55,8 @@ from app.state import (
 router = APIRouter(prefix="/v1", tags=["auth-and-account"])
 
 MS_PER_DAY = 86_400_000
+MS_PER_HOUR = 3_600_000
+MS_PER_MINUTE = 60_000
 
 
 def _iso_utc(epoch_ms: int | None) -> str | None:
@@ -65,6 +81,132 @@ def _validate_tz(value: str) -> str:
         return cleaned
     except ZoneInfoNotFoundError:
         return "UTC"
+
+
+class AuthCapabilitiesResponse(BaseModel):
+    email_enabled: bool
+    anonymous_enabled: bool
+    invite_code_required: bool
+    password_min_length: int = 8
+    code_length: int = OTP_CODE_LENGTH
+    code_ttl_seconds: int = 600
+    resend_cooldown_seconds: int = 60
+
+
+class SendEmailCodeRequest(BaseModel):
+    email: str = Field(min_length=3, max_length=254)
+    purpose: Literal["register", "reset_password"]
+    invite_code: str | None = Field(default=None, max_length=128)
+    locale: str = Field(default="zh", max_length=16)
+
+    @field_validator("email")
+    @classmethod
+    def clean_email(cls, v: str) -> str:
+        return normalize_and_validate_email(v)
+
+    @field_validator("locale")
+    @classmethod
+    def clean_locale(cls, v: str) -> str:
+        return (v or "zh").strip()[:16] or "zh"
+
+
+class SendEmailCodeResponse(BaseModel):
+    status: str = "ok"
+    expires_in: int
+    cooldown_seconds: int
+
+
+class EmailRegisterRequest(BaseModel):
+    email: str = Field(min_length=3, max_length=254)
+    code: str = Field(min_length=OTP_CODE_LENGTH, max_length=OTP_CODE_LENGTH)
+    password: str = Field(min_length=8, max_length=128)
+    timezone: str = Field(default="UTC", max_length=64)
+    device_label: str = Field(default="Android", max_length=120)
+    invite_code: str | None = Field(default=None, max_length=128)
+
+    @field_validator("email")
+    @classmethod
+    def clean_email(cls, v: str) -> str:
+        return normalize_and_validate_email(v)
+
+    @field_validator("code")
+    @classmethod
+    def clean_code(cls, v: str) -> str:
+        cleaned = v.strip()
+        if len(cleaned) != OTP_CODE_LENGTH or not cleaned.isdigit():
+            raise ValueError(f"Verification code must be {OTP_CODE_LENGTH} digits.")
+        return cleaned
+
+    @field_validator("device_label")
+    @classmethod
+    def clean_label(cls, v: str) -> str:
+        return v.strip() or "Android"
+
+
+class EmailRegisterResponse(BaseModel):
+    account_id: str
+    email_masked: str
+    access_token: str
+    access_expires_in: int
+    refresh_token: str
+    mcp_token: str
+    mcp_token_prefix: str
+    mcp_url: str
+    rest_base_url: str
+    rest_guide_url: str
+    retention_days: int
+    backfill_retention_days: int
+    encryption_enabled: bool
+
+
+class EmailLoginRequest(BaseModel):
+    email: str = Field(min_length=3, max_length=254)
+    password: str = Field(min_length=1, max_length=128)
+    device_label: str = Field(default="Android", max_length=120)
+
+    @field_validator("email")
+    @classmethod
+    def clean_email(cls, v: str) -> str:
+        return normalize_and_validate_email(v)
+
+    @field_validator("device_label")
+    @classmethod
+    def clean_label(cls, v: str) -> str:
+        return v.strip() or "Android"
+
+
+class EmailLoginResponse(BaseModel):
+    account_id: str
+    email_masked: str
+    access_token: str
+    access_expires_in: int
+    refresh_token: str
+    mcp_token_prefix: str | None
+    mcp_url: str
+    rest_base_url: str
+    rest_guide_url: str
+    retention_days: int
+    backfill_retention_days: int
+    encryption_enabled: bool
+
+
+class EmailResetPasswordRequest(BaseModel):
+    email: str = Field(min_length=3, max_length=254)
+    code: str = Field(min_length=OTP_CODE_LENGTH, max_length=OTP_CODE_LENGTH)
+    new_password: str = Field(min_length=8, max_length=128)
+
+    @field_validator("email")
+    @classmethod
+    def clean_email(cls, v: str) -> str:
+        return normalize_and_validate_email(v)
+
+    @field_validator("code")
+    @classmethod
+    def clean_code(cls, v: str) -> str:
+        cleaned = v.strip()
+        if len(cleaned) != OTP_CODE_LENGTH or not cleaned.isdigit():
+            raise ValueError(f"Verification code must be {OTP_CODE_LENGTH} digits.")
+        return cleaned
 
 
 class RegisterRequest(BaseModel):
@@ -164,6 +306,8 @@ class McpCredentialsResponse(BaseModel):
     max_records_per_account: int
     available_from: str | None
     available_to: str | None
+    email_masked: str | None = None
+    auth_mode: str = "anonymous"
 
 
 class RotateMcpResponse(BaseModel):
@@ -172,6 +316,504 @@ class RotateMcpResponse(BaseModel):
     mcp_url: str
     rest_base_url: str
     rest_guide_url: str
+
+
+def _require_email_auth_enabled(runtime: AppRuntime) -> None:
+    if not runtime.settings.auth_allow_email:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail={
+                "code": "email_auth_disabled",
+                "detail": "Email authentication is disabled on this server.",
+            },
+        )
+
+
+def _require_anonymous_auth_enabled(runtime: AppRuntime) -> None:
+    if not runtime.settings.auth_allow_anonymous:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail={
+                "code": "anonymous_auth_disabled",
+                "detail": "Anonymous accounts are disabled on this server. Please use email sign-up.",
+            },
+        )
+
+
+def _require_valid_invite(runtime: AppRuntime, supplied_invite: str | None) -> None:
+    required_invite = runtime.settings.invite_code
+    if required_invite:
+        supplied = (supplied_invite or "").strip()
+        if not supplied or not constant_time_equals(supplied, required_invite):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail={"code": "invalid_invite_code", "detail": "Invalid or missing invite code."},
+            )
+
+
+def _require_password_policy(runtime: AppRuntime, password: str) -> None:
+    min_len = runtime.settings.password_min_length
+    if len(password) < min_len or len(password) > 128:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail={
+                "code": "weak_password",
+                "detail": f"Password must be between {min_len} and 128 characters.",
+            },
+        )
+
+
+def _decode_masked_email(runtime: AppRuntime, account: Account) -> str | None:
+    if not account.email_encrypted:
+        return None
+    payload = runtime.cipher.decode(account.email_encrypted, email_aad(account.id))
+    raw_email = payload.get("email")
+    if isinstance(raw_email, str) and "@" in raw_email:
+        return mask_email(raw_email)
+    return None
+
+
+async def _verify_and_consume_otp(
+    *,
+    session: AsyncSession,
+    runtime: AppRuntime,
+    email_hash: str,
+    purpose: str,
+    candidate_code: str,
+    ts: int,
+) -> EmailVerificationCode:
+    row = await session.scalar(
+        select(EmailVerificationCode)
+        .where(
+            EmailVerificationCode.email_hash == email_hash,
+            EmailVerificationCode.purpose == purpose,
+            EmailVerificationCode.used_at.is_(None),
+        )
+        .order_by(EmailVerificationCode.id.desc())
+        .limit(1)
+    )
+    if row is None or row.expires_at <= ts:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail={
+                "code": "invalid_or_expired_code",
+                "detail": "Verification code is invalid or expired.",
+            },
+        )
+    if row.attempts >= runtime.settings.email_code_max_attempts:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail={
+                "code": "code_too_many_attempts",
+                "detail": "Too many incorrect attempts. Please request a new code.",
+            },
+        )
+    expected = hash_otp_code(
+        email_hash=email_hash,
+        purpose=purpose,
+        code=candidate_code,
+        jwt_secret=runtime.settings.jwt_secret,
+        explicit_secret=runtime.settings.email_hash_secret,
+    )
+    if not constant_time_equals(row.code_hash, expected):
+        row.attempts += 1
+        await session.commit()
+        if row.attempts >= runtime.settings.email_code_max_attempts:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail={
+                    "code": "code_too_many_attempts",
+                    "detail": "Too many incorrect attempts. Please request a new code.",
+                },
+            )
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail={
+                "code": "invalid_or_expired_code",
+                "detail": "Verification code is invalid or expired.",
+            },
+        )
+    await session.execute(
+        update(EmailVerificationCode)
+        .where(
+            EmailVerificationCode.email_hash == email_hash,
+            EmailVerificationCode.purpose == purpose,
+            EmailVerificationCode.used_at.is_(None),
+        )
+        .values(used_at=ts)
+    )
+    return row
+
+
+@router.get("/auth/capabilities", response_model=AuthCapabilitiesResponse)
+async def get_auth_capabilities(
+    runtime: AppRuntime = Depends(get_runtime),
+) -> AuthCapabilitiesResponse:
+    cfg = runtime.settings
+    return AuthCapabilitiesResponse(
+        email_enabled=cfg.auth_allow_email,
+        anonymous_enabled=cfg.auth_allow_anonymous,
+        invite_code_required=bool(cfg.invite_code),
+        password_min_length=cfg.password_min_length,
+        code_length=OTP_CODE_LENGTH,
+        code_ttl_seconds=cfg.email_code_ttl_minutes * 60,
+        resend_cooldown_seconds=cfg.email_code_cooldown_seconds,
+    )
+
+
+@router.post(
+    "/auth/email/send-code",
+    response_model=SendEmailCodeResponse,
+    dependencies=[Depends(enforce_auth_rate_limit)],
+)
+async def send_email_verification_code(
+    body: SendEmailCodeRequest,
+    request: Request,
+    runtime: AppRuntime = Depends(get_runtime),
+    session: AsyncSession = Depends(get_db_session),
+) -> SendEmailCodeResponse:
+    _require_email_auth_enabled(runtime)
+    cfg = runtime.settings
+    if body.purpose == "register":
+        _require_valid_invite(runtime, body.invite_code)
+
+    ip = client_ip(request, cfg)
+    if not runtime.email_ip_limiter.allow(ip):
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail={
+                "code": "rate_limited",
+                "detail": "Too many verification emails requested from this network; retry later.",
+            },
+        )
+
+    ts = now_ms()
+    email_hash = compute_email_hash(body.email, cfg.jwt_secret, cfg.email_hash_secret)
+
+    existing_account_id = await session.scalar(
+        select(Account.id).where(Account.email_hash == email_hash)
+    )
+    if body.purpose == "register" and existing_account_id is not None:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail={
+                "code": "email_already_registered",
+                "detail": "This email is already registered. Please sign in or reset your password.",
+            },
+        )
+
+    # Check per-email cooldown & hourly quota before querying/sending.
+    latest_created = await session.scalar(
+        select(func.max(EmailVerificationCode.created_at)).where(
+            EmailVerificationCode.email_hash == email_hash,
+            EmailVerificationCode.purpose == body.purpose,
+        )
+    )
+    cooldown_ms = cfg.email_code_cooldown_seconds * 1000
+    if latest_created is not None and ts - latest_created < cooldown_ms:
+        retry_after = max(1, int((cooldown_ms - (ts - latest_created) + 999) // 1000))
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail={
+                "code": "code_cooldown",
+                "detail": f"Please wait {retry_after} seconds before requesting another code.",
+                "retry_after": retry_after,
+            },
+        )
+
+    hourly_count = await session.scalar(
+        select(func.count(EmailVerificationCode.id)).where(
+            EmailVerificationCode.email_hash == email_hash,
+            EmailVerificationCode.created_at >= ts - MS_PER_HOUR,
+        )
+    )
+    if int(hourly_count or 0) >= cfg.email_code_max_per_hour:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail={
+                "code": "rate_limited",
+                "detail": "Too many verification codes sent to this email; retry later.",
+            },
+        )
+
+    ttl_seconds = cfg.email_code_ttl_minutes * 60
+    if body.purpose == "reset_password" and existing_account_id is None:
+        # Silent 200 to prevent probing whether arbitrary emails have accounts.
+        return SendEmailCodeResponse(
+            status="ok",
+            expires_in=ttl_seconds,
+            cooldown_seconds=cfg.email_code_cooldown_seconds,
+        )
+
+    code = generate_otp_code()
+    code_hash = hash_otp_code(
+        email_hash=email_hash,
+        purpose=body.purpose,
+        code=code,
+        jwt_secret=cfg.jwt_secret,
+        explicit_secret=cfg.email_hash_secret,
+    )
+
+    # Invalidate older active codes for this (email, purpose) once a new code is issued.
+    await session.execute(
+        update(EmailVerificationCode)
+        .where(
+            EmailVerificationCode.email_hash == email_hash,
+            EmailVerificationCode.purpose == body.purpose,
+            EmailVerificationCode.used_at.is_(None),
+        )
+        .values(used_at=ts)
+    )
+    session.add(
+        EmailVerificationCode(
+            email_hash=email_hash,
+            purpose=body.purpose,
+            code_hash=code_hash,
+            attempts=0,
+            expires_at=ts + cfg.email_code_ttl_minutes * MS_PER_MINUTE,
+            used_at=None,
+            created_at=ts,
+        )
+    )
+    try:
+        await runtime.mailer.send_verification_code(
+            to_email=body.email,
+            code=code,
+            purpose=body.purpose,
+            ttl_minutes=cfg.email_code_ttl_minutes,
+            locale=body.locale,
+        )
+    except MailDeliveryError as exc:
+        await session.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail={
+                "code": "mail_delivery_failed",
+                "detail": "Failed to send verification email. Please check server mail configuration or retry later.",
+            },
+        ) from exc
+
+    await session.commit()
+    return SendEmailCodeResponse(
+        status="ok",
+        expires_in=ttl_seconds,
+        cooldown_seconds=cfg.email_code_cooldown_seconds,
+    )
+
+
+@router.post(
+    "/auth/email/register",
+    response_model=EmailRegisterResponse,
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(enforce_auth_rate_limit)],
+)
+async def register_with_email(
+    body: EmailRegisterRequest,
+    request: Request,
+    runtime: AppRuntime = Depends(get_runtime),
+    session: AsyncSession = Depends(get_db_session),
+) -> EmailRegisterResponse:
+    _require_email_auth_enabled(runtime)
+    _require_valid_invite(runtime, body.invite_code)
+    _require_password_policy(runtime, body.password)
+
+    cfg = runtime.settings
+    ts = now_ms()
+    email_hash = compute_email_hash(body.email, cfg.jwt_secret, cfg.email_hash_secret)
+
+    existing = await session.scalar(select(Account.id).where(Account.email_hash == email_hash))
+    if existing is not None:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail={
+                "code": "email_already_registered",
+                "detail": "This email is already registered. Please sign in or reset your password.",
+            },
+        )
+
+    await _verify_and_consume_otp(
+        session=session,
+        runtime=runtime,
+        email_hash=email_hash,
+        purpose="register",
+        candidate_code=body.code,
+        ts=ts,
+    )
+
+    account_id = generate_account_id()
+    refresh_raw = generate_refresh_token()
+    mcp_raw, mcp_prefix = generate_mcp_token()
+    encrypted_email = runtime.cipher.encode({"email": body.email}, email_aad(account_id))
+
+    account = Account(
+        id=account_id,
+        recovery_hash="",
+        email_hash=email_hash,
+        email_encrypted=encrypted_email,
+        password_hash=hash_password(body.password),
+        timezone=_validate_tz(body.timezone),
+        events_purged_before_id=0,
+        created_at=ts,
+        updated_at=ts,
+    )
+    refresh_row = RefreshToken(
+        account_id=account_id,
+        token_hash=sha256_hex(refresh_raw),
+        device_label=body.device_label[:120],
+        expires_at=ts + cfg.refresh_token_expire_days * MS_PER_DAY,
+        revoked_at=None,
+        created_at=ts,
+    )
+    mcp_row = McpToken(
+        account_id=account_id,
+        token_prefix=mcp_prefix,
+        token_hash=sha256_hex(mcp_raw),
+        last_used_at=None,
+        revoked_at=None,
+        created_at=ts,
+    )
+    session.add_all([account, refresh_row, mcp_row])
+    try:
+        await session.commit()
+    except IntegrityError as exc:
+        await session.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail={
+                "code": "email_already_registered",
+                "detail": "This email is already registered. Please sign in or reset your password.",
+            },
+        ) from exc
+
+    access_token, access_ttl = create_access_token(
+        account_id, cfg.jwt_secret, cfg.access_token_expire_minutes
+    )
+    base = _base_url(request, runtime)
+    return EmailRegisterResponse(
+        account_id=account_id,
+        email_masked=mask_email(body.email),
+        access_token=access_token,
+        access_expires_in=access_ttl,
+        refresh_token=refresh_raw,
+        mcp_token=mcp_raw,
+        mcp_token_prefix=mcp_prefix,
+        mcp_url=f"{base}/mcp",
+        rest_base_url=f"{base}/v1/health",
+        rest_guide_url=f"{base}/v1/health/guide",
+        retention_days=cfg.retention_days,
+        backfill_retention_days=cfg.backfill_retention_days,
+        encryption_enabled=runtime.cipher.enabled,
+    )
+
+
+@router.post(
+    "/auth/email/login",
+    response_model=EmailLoginResponse,
+    dependencies=[Depends(enforce_auth_rate_limit)],
+)
+async def login_with_email(
+    body: EmailLoginRequest,
+    request: Request,
+    runtime: AppRuntime = Depends(get_runtime),
+    session: AsyncSession = Depends(get_db_session),
+) -> EmailLoginResponse:
+    _require_email_auth_enabled(runtime)
+    cfg = runtime.settings
+    email_hash = compute_email_hash(body.email, cfg.jwt_secret, cfg.email_hash_secret)
+    account = await session.scalar(select(Account).where(Account.email_hash == email_hash))
+    pw_hash = account.password_hash if account is not None else None
+    if not verify_password(pw_hash, body.password) or account is None:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail={
+                "code": "invalid_credentials",
+                "detail": "Email or password is invalid.",
+            },
+        )
+
+    ts = now_ms()
+    refresh_raw = generate_refresh_token()
+    session.add(
+        RefreshToken(
+            account_id=account.id,
+            token_hash=sha256_hex(refresh_raw),
+            device_label=(body.device_label.strip() or "Android")[:120],
+            expires_at=ts + cfg.refresh_token_expire_days * MS_PER_DAY,
+            revoked_at=None,
+            created_at=ts,
+        )
+    )
+    active_mcp_prefix = await session.scalar(
+        select(McpToken.token_prefix)
+        .where(McpToken.account_id == account.id, McpToken.revoked_at.is_(None))
+        .order_by(McpToken.id.desc())
+        .limit(1)
+    )
+    await session.commit()
+
+    access_token, access_ttl = create_access_token(
+        account.id, cfg.jwt_secret, cfg.access_token_expire_minutes
+    )
+    base = _base_url(request, runtime)
+    return EmailLoginResponse(
+        account_id=account.id,
+        email_masked=_decode_masked_email(runtime, account) or mask_email(body.email),
+        access_token=access_token,
+        access_expires_in=access_ttl,
+        refresh_token=refresh_raw,
+        mcp_token_prefix=active_mcp_prefix,
+        mcp_url=f"{base}/mcp",
+        rest_base_url=f"{base}/v1/health",
+        rest_guide_url=f"{base}/v1/health/guide",
+        retention_days=cfg.retention_days,
+        backfill_retention_days=cfg.backfill_retention_days,
+        encryption_enabled=runtime.cipher.enabled,
+    )
+
+
+@router.post(
+    "/auth/email/reset-password",
+    response_model=StatusResponse,
+    dependencies=[Depends(enforce_auth_rate_limit)],
+)
+async def reset_password_with_email(
+    body: EmailResetPasswordRequest,
+    runtime: AppRuntime = Depends(get_runtime),
+    session: AsyncSession = Depends(get_db_session),
+) -> StatusResponse:
+    _require_email_auth_enabled(runtime)
+    _require_password_policy(runtime, body.new_password)
+    cfg = runtime.settings
+    ts = now_ms()
+    email_hash = compute_email_hash(body.email, cfg.jwt_secret, cfg.email_hash_secret)
+
+    await _verify_and_consume_otp(
+        session=session,
+        runtime=runtime,
+        email_hash=email_hash,
+        purpose="reset_password",
+        candidate_code=body.code,
+        ts=ts,
+    )
+    account = await session.scalar(select(Account).where(Account.email_hash == email_hash))
+    if account is None:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail={
+                "code": "invalid_or_expired_code",
+                "detail": "Verification code is invalid or expired.",
+            },
+        )
+    account.password_hash = hash_password(body.new_password)
+    account.updated_at = ts
+    # Revoke all existing refresh tokens so compromised sessions must re-authenticate.
+    await session.execute(
+        update(RefreshToken)
+        .where(RefreshToken.account_id == account.id, RefreshToken.revoked_at.is_(None))
+        .values(revoked_at=ts)
+    )
+    await session.commit()
+    return StatusResponse(status="ok")
 
 
 @router.post(
@@ -186,14 +828,8 @@ async def register_anonymous_account(
     runtime: AppRuntime = Depends(get_runtime),
     session: AsyncSession = Depends(get_db_session),
 ) -> RegisterResponse:
-    required_invite = runtime.settings.invite_code
-    if required_invite:
-        supplied = (body.invite_code or "").strip()
-        if not supplied or not constant_time_equals(supplied, required_invite):
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail={"code": "invalid_invite_code", "detail": "Invalid or missing invite code."},
-            )
+    _require_anonymous_auth_enabled(runtime)
+    _require_valid_invite(runtime, body.invite_code)
 
     ts = now_ms()
     account_id = generate_account_id()
@@ -263,6 +899,7 @@ async def login_with_recovery_code(
     runtime: AppRuntime = Depends(get_runtime),
     session: AsyncSession = Depends(get_db_session),
 ) -> LoginResponse:
+    _require_anonymous_auth_enabled(runtime)
     account = await session.get(Account, body.account_id)
     if account is None or not verify_recovery_code(account.recovery_hash, body.recovery_code):
         raise HTTPException(
@@ -404,6 +1041,9 @@ async def get_mcp_credentials(
     session: AsyncSession = Depends(get_db_session),
 ) -> McpCredentialsResponse:
     ts = now_ms()
+    account = await session.get(Account, principal.account_id)
+    email_masked = _decode_masked_email(runtime, account) if account is not None else None
+    auth_mode = "email" if (account is not None and account.email_hash) else "anonymous"
     mcp_row = await session.scalar(
         select(McpToken)
         .where(McpToken.account_id == principal.account_id, McpToken.revoked_at.is_(None))
@@ -438,6 +1078,8 @@ async def get_mcp_credentials(
         max_records_per_account=runtime.settings.max_records_per_account,
         available_from=bounds[1],
         available_to=bounds[2],
+        email_masked=email_masked,
+        auth_mode=auth_mode,
     )
 
 
@@ -513,6 +1155,13 @@ async def delete_account(
     session: AsyncSession = Depends(get_db_session),
 ) -> DeleteAccountResponse:
     """Physically deletes the account and cascade-deletes all associated data and tokens."""
+    account = await session.get(Account, principal.account_id)
+    if account is not None and account.email_hash:
+        await session.execute(
+            delete(EmailVerificationCode).where(
+                EmailVerificationCode.email_hash == account.email_hash
+            )
+        )
     # Delete child tables explicitly as well so behavior stays identical across SQL backends.
     for model in (HealthRecord, HealthEvent, DeviceSnapshot, Delivery, McpToken, RefreshToken):
         await session.execute(delete(model).where(model.account_id == principal.account_id))

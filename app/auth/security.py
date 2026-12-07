@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import re
 import secrets
 import time
 from collections import defaultdict, deque
@@ -18,6 +19,72 @@ RECOVERY_CODE_PREFIX = "vbr_"
 ACCOUNT_ID_PREFIX = "vb_"
 
 _hasher = PasswordHasher(time_cost=2, memory_cost=19_456, parallelism=1)
+_DUMMY_PASSWORD_HASH = _hasher.hash("vitabridge-dummy-constant-time-probe-0000")
+_EMAIL_RE = re.compile(
+    r"^[a-z0-9.!#$%&'*+/=?^_`{|}~-]{1,64}@[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?"
+    r"(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$"
+)
+OTP_CODE_LENGTH = 6
+
+
+def normalize_and_validate_email(raw: str) -> str:
+    """Normalizes an email address to lowercase ASCII-safe form and rejects invalid syntax."""
+    if not raw or any(ch in raw for ch in ("\r", "\n", "\x00")):
+        raise ValueError("Invalid email address.")
+    cleaned = raw.strip().lower()
+    if any(ord(ch) < 32 or ord(ch) == 127 for ch in cleaned):
+        raise ValueError("Invalid email address.")
+    if len(cleaned) > 254 or ".." in cleaned or not _EMAIL_RE.match(cleaned):
+        raise ValueError("Invalid email address.")
+    local, domain = cleaned.split("@", 1)
+    if local.startswith(".") or local.endswith(".") or len(domain) > 253:
+        raise ValueError("Invalid email address.")
+    return cleaned
+
+
+def mask_email(email: str) -> str:
+    cleaned = email.strip().lower()
+    if "@" not in cleaned:
+        return "***"
+    local, domain = cleaned.split("@", 1)
+    if len(local) <= 1:
+        masked_local = "*"
+    elif len(local) == 2:
+        masked_local = f"{local[0]}***"
+    else:
+        masked_local = f"{local[0]}***{local[-1]}"
+    return f"{masked_local}@{domain}"
+
+
+def derive_email_hmac_key(jwt_secret: str, explicit_secret: str = "") -> bytes:
+    source = (explicit_secret or jwt_secret).encode("utf-8")
+    return hmac.new(source, b"vitabridge:email-index:v1", hashlib.sha256).digest()
+
+
+def compute_email_hash(normalized_email: str, jwt_secret: str, explicit_secret: str = "") -> str:
+    key = derive_email_hmac_key(jwt_secret, explicit_secret)
+    return hmac.new(key, normalized_email.encode("utf-8"), hashlib.sha256).hexdigest()
+
+
+def generate_otp_code() -> str:
+    return f"{secrets.randbelow(10**OTP_CODE_LENGTH):0{OTP_CODE_LENGTH}d}"
+
+
+def hash_otp_code(
+    *,
+    email_hash: str,
+    purpose: str,
+    code: str,
+    jwt_secret: str,
+    explicit_secret: str = "",
+) -> str:
+    key = hmac.new(
+        (explicit_secret or jwt_secret).encode("utf-8"),
+        b"vitabridge:email-otp:v1",
+        hashlib.sha256,
+    ).digest()
+    msg = f"{purpose}:{email_hash}:{code.strip()}".encode()
+    return hmac.new(key, msg, hashlib.sha256).hexdigest()
 
 
 def now_ms() -> int:
@@ -55,10 +122,25 @@ def hash_recovery_code(recovery_code: str) -> str:
 
 
 def verify_recovery_code(recovery_hash: str, candidate: str) -> bool:
+    if not recovery_hash:
+        return False
     try:
         return _hasher.verify(recovery_hash, candidate)
     except (VerifyMismatchError, ValueError):
         return False
+
+
+def hash_password(password: str) -> str:
+    return _hasher.hash(password)
+
+
+def verify_password(password_hash: str | None, candidate: str) -> bool:
+    target = password_hash if password_hash else _DUMMY_PASSWORD_HASH
+    try:
+        ok = _hasher.verify(target, candidate)
+    except (VerifyMismatchError, ValueError):
+        return False
+    return bool(password_hash) and ok
 
 
 def create_access_token(

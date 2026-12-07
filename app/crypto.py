@@ -128,3 +128,7 @@ def event_aad(account_id: str, event_type: str) -> str:
 
 def device_aad(account_id: str) -> str:
     return f"{account_id}:device"
+
+
+def email_aad(account_id: str) -> str:
+    return f"{account_id}:email"

@@ -21,7 +21,38 @@ class Settings(BaseSettings):
     jwt_secret: str = "dev-insecure-jwt-secret-replace-before-production-0000"
     access_token_expire_minutes: int = Field(default=60, ge=5, le=1440)
     refresh_token_expire_days: int = Field(default=90, ge=1, le=365)
+    # Optional invite code gate for closed beta (leave blank for open registration)
     invite_code: str = ""
+
+    # === Auth Modes ===
+    # Default: email verification + password enabled; anonymous accounts disabled (opt-in for self-host).
+    auth_allow_email: bool = True
+    auth_allow_anonymous: bool = False
+    password_min_length: int = Field(default=8, ge=8, le=64)
+
+    # === Email OTP Verification ===
+    email_code_ttl_minutes: int = Field(default=10, ge=1, le=60)
+    email_code_cooldown_seconds: int = Field(default=60, ge=1, le=600)
+    email_code_max_attempts: int = Field(default=5, ge=1, le=20)
+    email_code_max_per_hour: int = Field(default=10, ge=1, le=200)
+    email_code_ip_max_per_hour: int = Field(default=30, ge=1, le=1000)
+    # Optional dedicated HMAC key for account email_hash lookup index; defaults to JWT_SECRET derivation.
+    email_hash_secret: str = ""
+
+    # === Outbound Mailer (`smtp` | `resend` | `console`) ===
+    # Default `console` for local dev/tests; production with AUTH_ALLOW_EMAIL=true requires `smtp` or `resend`.
+    mail_provider: str = "console"
+    mail_from: str = "noreply@example.com"
+    mail_from_name: str = "VitaBridge"
+    smtp_host: str = ""
+    smtp_port: int = Field(default=465, ge=1, le=65535)
+    smtp_username: str = ""
+    smtp_password: str = ""
+    smtp_use_ssl: bool = True
+    smtp_use_starttls: bool = False
+    smtp_timeout_seconds: int = Field(default=15, ge=3, le=60)
+    resend_api_key: str = ""
+    resend_api_base: str = "https://api.resend.com"
 
     # 32-byte AES-256-GCM key as 64-char hex or base64/urlsafe-base64; empty disables encryption.
     data_encryption_key: str = ""
@@ -42,17 +73,35 @@ class Settings(BaseSettings):
     auth_rate_limit_per_minute: int = Field(default=20, ge=1, le=600)
     trust_proxy_headers: bool = True
 
-    @field_validator("public_base_url")
+    @field_validator("public_base_url", "resend_api_base")
     @classmethod
     def normalize_base_url(cls, v: str) -> str:
         return v.strip().rstrip("/")
 
-    @field_validator("invite_code", "data_encryption_key", "jwt_secret")
+    @field_validator(
+        "invite_code",
+        "data_encryption_key",
+        "jwt_secret",
+        "email_hash_secret",
+        "mail_provider",
+        "mail_from",
+        "mail_from_name",
+        "smtp_host",
+        "smtp_username",
+        "resend_api_key",
+    )
     @classmethod
     def strip_secrets(cls, v: str) -> str:
         return v.strip()
 
     def validate_runtime(self) -> None:
+        if not self.auth_allow_email and not self.auth_allow_anonymous:
+            raise ValueError("At least one of AUTH_ALLOW_EMAIL or AUTH_ALLOW_ANONYMOUS must be true.")
+        provider = self.mail_provider.lower()
+        if provider not in {"console", "smtp", "resend"}:
+            raise ValueError("MAIL_PROVIDER must be one of: console, smtp, resend.")
+        if self.smtp_use_ssl and self.smtp_use_starttls:
+            raise ValueError("SMTP_USE_SSL and SMTP_USE_STARTTLS cannot both be true.")
         if self.app_env.lower() == "production":
             if (
                 len(self.jwt_secret) < 32
@@ -62,6 +111,26 @@ class Settings(BaseSettings):
                 raise ValueError(
                     "JWT_SECRET must be a high-entropy string (>= 32 chars) in production."
                 )
+            if self.auth_allow_email:
+                if provider == "console":
+                    raise ValueError(
+                        "MAIL_PROVIDER=console is not allowed in production when AUTH_ALLOW_EMAIL=true. "
+                        "Configure MAIL_PROVIDER=smtp (e.g. Aliyun DirectMail) or resend."
+                    )
+                if not self.mail_from or self.mail_from.lower().endswith("@example.com"):
+                    raise ValueError(
+                        "MAIL_FROM must be set to a verified sender address in production."
+                    )
+                if provider == "smtp":
+                    if not self.smtp_host or not self.smtp_username or not self.smtp_password:
+                        raise ValueError(
+                            "SMTP_HOST, SMTP_USERNAME, and SMTP_PASSWORD are required when MAIL_PROVIDER=smtp."
+                        )
+                elif provider == "resend":
+                    if not self.resend_api_key or "replace-with" in self.resend_api_key:
+                        raise ValueError(
+                            "RESEND_API_KEY is required when MAIL_PROVIDER=resend."
+                        )
 
     def parsed_mcp_allowed_hosts(self) -> list[str]:
         if not self.mcp_allowed_hosts.strip():

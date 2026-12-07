@@ -1,6 +1,49 @@
 {
   "components": {
     "schemas": {
+      "AuthCapabilitiesResponse": {
+        "properties": {
+          "anonymous_enabled": {
+            "title": "Anonymous Enabled",
+            "type": "boolean"
+          },
+          "code_length": {
+            "default": 6,
+            "title": "Code Length",
+            "type": "integer"
+          },
+          "code_ttl_seconds": {
+            "default": 600,
+            "title": "Code Ttl Seconds",
+            "type": "integer"
+          },
+          "email_enabled": {
+            "title": "Email Enabled",
+            "type": "boolean"
+          },
+          "invite_code_required": {
+            "title": "Invite Code Required",
+            "type": "boolean"
+          },
+          "password_min_length": {
+            "default": 8,
+            "title": "Password Min Length",
+            "type": "integer"
+          },
+          "resend_cooldown_seconds": {
+            "default": 60,
+            "title": "Resend Cooldown Seconds",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "email_enabled",
+          "anonymous_enabled",
+          "invite_code_required"
+        ],
+        "title": "AuthCapabilitiesResponse",
+        "type": "object"
+      },
       "ClearAccountDataResponse": {
         "properties": {
           "deleted_devices": {
@@ -43,6 +86,264 @@
           }
         },
         "title": "DeleteAccountResponse",
+        "type": "object"
+      },
+      "EmailLoginRequest": {
+        "properties": {
+          "device_label": {
+            "default": "Android",
+            "maxLength": 120,
+            "title": "Device Label",
+            "type": "string"
+          },
+          "email": {
+            "maxLength": 254,
+            "minLength": 3,
+            "title": "Email",
+            "type": "string"
+          },
+          "password": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Password",
+            "type": "string"
+          }
+        },
+        "required": [
+          "email",
+          "password"
+        ],
+        "title": "EmailLoginRequest",
+        "type": "object"
+      },
+      "EmailLoginResponse": {
+        "properties": {
+          "access_expires_in": {
+            "title": "Access Expires In",
+            "type": "integer"
+          },
+          "access_token": {
+            "title": "Access Token",
+            "type": "string"
+          },
+          "account_id": {
+            "title": "Account Id",
+            "type": "string"
+          },
+          "backfill_retention_days": {
+            "title": "Backfill Retention Days",
+            "type": "integer"
+          },
+          "email_masked": {
+            "title": "Email Masked",
+            "type": "string"
+          },
+          "encryption_enabled": {
+            "title": "Encryption Enabled",
+            "type": "boolean"
+          },
+          "mcp_token_prefix": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mcp Token Prefix"
+          },
+          "mcp_url": {
+            "title": "Mcp Url",
+            "type": "string"
+          },
+          "refresh_token": {
+            "title": "Refresh Token",
+            "type": "string"
+          },
+          "rest_base_url": {
+            "title": "Rest Base Url",
+            "type": "string"
+          },
+          "rest_guide_url": {
+            "title": "Rest Guide Url",
+            "type": "string"
+          },
+          "retention_days": {
+            "title": "Retention Days",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "account_id",
+          "email_masked",
+          "access_token",
+          "access_expires_in",
+          "refresh_token",
+          "mcp_token_prefix",
+          "mcp_url",
+          "rest_base_url",
+          "rest_guide_url",
+          "retention_days",
+          "backfill_retention_days",
+          "encryption_enabled"
+        ],
+        "title": "EmailLoginResponse",
+        "type": "object"
+      },
+      "EmailRegisterRequest": {
+        "properties": {
+          "code": {
+            "maxLength": 6,
+            "minLength": 6,
+            "title": "Code",
+            "type": "string"
+          },
+          "device_label": {
+            "default": "Android",
+            "maxLength": 120,
+            "title": "Device Label",
+            "type": "string"
+          },
+          "email": {
+            "maxLength": 254,
+            "minLength": 3,
+            "title": "Email",
+            "type": "string"
+          },
+          "invite_code": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Invite Code"
+          },
+          "password": {
+            "maxLength": 128,
+            "minLength": 8,
+            "title": "Password",
+            "type": "string"
+          },
+          "timezone": {
+            "default": "UTC",
+            "maxLength": 64,
+            "title": "Timezone",
+            "type": "string"
+          }
+        },
+        "required": [
+          "email",
+          "code",
+          "password"
+        ],
+        "title": "EmailRegisterRequest",
+        "type": "object"
+      },
+      "EmailRegisterResponse": {
+        "properties": {
+          "access_expires_in": {
+            "title": "Access Expires In",
+            "type": "integer"
+          },
+          "access_token": {
+            "title": "Access Token",
+            "type": "string"
+          },
+          "account_id": {
+            "title": "Account Id",
+            "type": "string"
+          },
+          "backfill_retention_days": {
+            "title": "Backfill Retention Days",
+            "type": "integer"
+          },
+          "email_masked": {
+            "title": "Email Masked",
+            "type": "string"
+          },
+          "encryption_enabled": {
+            "title": "Encryption Enabled",
+            "type": "boolean"
+          },
+          "mcp_token": {
+            "title": "Mcp Token",
+            "type": "string"
+          },
+          "mcp_token_prefix": {
+            "title": "Mcp Token Prefix",
+            "type": "string"
+          },
+          "mcp_url": {
+            "title": "Mcp Url",
+            "type": "string"
+          },
+          "refresh_token": {
+            "title": "Refresh Token",
+            "type": "string"
+          },
+          "rest_base_url": {
+            "title": "Rest Base Url",
+            "type": "string"
+          },
+          "rest_guide_url": {
+            "title": "Rest Guide Url",
+            "type": "string"
+          },
+          "retention_days": {
+            "title": "Retention Days",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "account_id",
+          "email_masked",
+          "access_token",
+          "access_expires_in",
+          "refresh_token",
+          "mcp_token",
+          "mcp_token_prefix",
+          "mcp_url",
+          "rest_base_url",
+          "rest_guide_url",
+          "retention_days",
+          "backfill_retention_days",
+          "encryption_enabled"
+        ],
+        "title": "EmailRegisterResponse",
+        "type": "object"
+      },
+      "EmailResetPasswordRequest": {
+        "properties": {
+          "code": {
+            "maxLength": 6,
+            "minLength": 6,
+            "title": "Code",
+            "type": "string"
+          },
+          "email": {
+            "maxLength": 254,
+            "minLength": 3,
+            "title": "Email",
+            "type": "string"
+          },
+          "new_password": {
+            "maxLength": 128,
+            "minLength": 8,
+            "title": "New Password",
+            "type": "string"
+          }
+        },
+        "required": [
+          "email",
+          "code",
+          "new_password"
+        ],
+        "title": "EmailResetPasswordRequest",
         "type": "object"
       },
       "HTTPValidationError": {
@@ -522,6 +823,11 @@
             "title": "Active Record Count",
             "type": "integer"
           },
+          "auth_mode": {
+            "default": "anonymous",
+            "title": "Auth Mode",
+            "type": "string"
+          },
           "available_from": {
             "anyOf": [
               {
@@ -547,6 +853,17 @@
           "backfill_retention_days": {
             "title": "Backfill Retention Days",
             "type": "integer"
+          },
+          "email_masked": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Email Masked"
           },
           "encryption_enabled": {
             "title": "Encryption Enabled",
@@ -792,6 +1109,71 @@
         "title": "RotateMcpResponse",
         "type": "object"
       },
+      "SendEmailCodeRequest": {
+        "properties": {
+          "email": {
+            "maxLength": 254,
+            "minLength": 3,
+            "title": "Email",
+            "type": "string"
+          },
+          "invite_code": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Invite Code"
+          },
+          "locale": {
+            "default": "zh",
+            "maxLength": 16,
+            "title": "Locale",
+            "type": "string"
+          },
+          "purpose": {
+            "enum": [
+              "register",
+              "reset_password"
+            ],
+            "title": "Purpose",
+            "type": "string"
+          }
+        },
+        "required": [
+          "email",
+          "purpose"
+        ],
+        "title": "SendEmailCodeRequest",
+        "type": "object"
+      },
+      "SendEmailCodeResponse": {
+        "properties": {
+          "cooldown_seconds": {
+            "title": "Cooldown Seconds",
+            "type": "integer"
+          },
+          "expires_in": {
+            "title": "Expires In",
+            "type": "integer"
+          },
+          "status": {
+            "default": "ok",
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "expires_in",
+          "cooldown_seconds"
+        ],
+        "title": "SendEmailCodeResponse",
+        "type": "object"
+      },
       "StatusResponse": {
         "properties": {
           "status": {
@@ -846,7 +1228,7 @@
     }
   },
   "info": {
-    "description": "Open-source anonymous rolling hot-cache server for VitaBridge exposing read-only REST APIs (/v1/health/*) and stateless remote MCP (/mcp). HTTPS transport + optional AES-256-GCM database payload encryption at rest (NOT end-to-end encrypted).",
+    "description": "Open-source rolling hot-cache server for VitaBridge exposing email/password (and optional anonymous) accounts, read-only REST APIs (/v1/health/*), and stateless remote MCP (/mcp). HTTPS transport + optional AES-256-GCM database payload encryption at rest (NOT end-to-end encrypted).",
     "title": "VitaBridge Server",
     "version": "0.1.0"
   },
@@ -914,6 +1296,191 @@
           }
         },
         "summary": "Clear Account Data",
+        "tags": [
+          "auth-and-account"
+        ]
+      }
+    },
+    "/v1/auth/capabilities": {
+      "get": {
+        "operationId": "get_auth_capabilities_v1_auth_capabilities_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthCapabilitiesResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Get Auth Capabilities",
+        "tags": [
+          "auth-and-account"
+        ]
+      }
+    },
+    "/v1/auth/email/login": {
+      "post": {
+        "operationId": "login_with_email_v1_auth_email_login_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EmailLoginRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EmailLoginResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Login With Email",
+        "tags": [
+          "auth-and-account"
+        ]
+      }
+    },
+    "/v1/auth/email/register": {
+      "post": {
+        "operationId": "register_with_email_v1_auth_email_register_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EmailRegisterRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EmailRegisterResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Register With Email",
+        "tags": [
+          "auth-and-account"
+        ]
+      }
+    },
+    "/v1/auth/email/reset-password": {
+      "post": {
+        "operationId": "reset_password_with_email_v1_auth_email_reset_password_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EmailResetPasswordRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StatusResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Reset Password With Email",
+        "tags": [
+          "auth-and-account"
+        ]
+      }
+    },
+    "/v1/auth/email/send-code": {
+      "post": {
+        "operationId": "send_email_verification_code_v1_auth_email_send_code_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SendEmailCodeRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SendEmailCodeResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Send Email Verification Code",
         "tags": [
           "auth-and-account"
         ]

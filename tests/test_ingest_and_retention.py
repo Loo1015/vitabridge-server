@@ -27,6 +27,7 @@ def _settings(tmp_path: Path, **overrides) -> Settings:
         max_ingest_items=500,
         max_ingest_bytes=1_048_576,
         max_records_per_account=50_000,
+        auth_allow_anonymous=True,
     )
     defaults.update(overrides)
     return Settings(**defaults)

@@ -4,7 +4,7 @@ from collections.abc import AsyncIterator
 from pathlib import Path
 from typing import Any
 
-from sqlalchemy import event
+from sqlalchemy import event, text
 from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import (
     AsyncEngine,
@@ -72,6 +72,8 @@ class Database:
     async def init_schema(self) -> None:
         async with self.engine.begin() as conn:
             await conn.run_sync(Base.metadata.create_all)
+            if conn.dialect.name == "sqlite":
+                await _migrate_sqlite_accounts_columns(conn)
 
     async def close(self) -> None:
         await self.engine.dispose()
@@ -79,3 +81,17 @@ class Database:
     async def session(self) -> AsyncIterator[AsyncSession]:
         async with self.session_factory() as sess:
             yield sess
+
+
+async def _migrate_sqlite_accounts_columns(conn: Any) -> None:
+    rows = (await conn.execute(text("PRAGMA table_info(accounts)"))).all()
+    existing = {row[1] for row in rows}
+    if "email_hash" not in existing:
+        await conn.execute(text("ALTER TABLE accounts ADD COLUMN email_hash VARCHAR(64)"))
+    if "email_encrypted" not in existing:
+        await conn.execute(text("ALTER TABLE accounts ADD COLUMN email_encrypted TEXT"))
+    if "password_hash" not in existing:
+        await conn.execute(text("ALTER TABLE accounts ADD COLUMN password_hash VARCHAR(255)"))
+    await conn.execute(
+        text("CREATE UNIQUE INDEX IF NOT EXISTS ix_accounts_email_hash ON accounts (email_hash)")
+    )

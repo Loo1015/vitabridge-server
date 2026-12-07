@@ -23,6 +23,7 @@ def _settings(tmp_path: Path) -> Settings:
         public_base_url="https://api.example.com",
         retention_days=30,
         backfill_retention_days=7,
+        auth_allow_anonymous=True,
     )
 
 
