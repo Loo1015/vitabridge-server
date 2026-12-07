@@ -10,12 +10,15 @@ from fastapi.openapi.utils import get_openapi
 from fastapi.responses import JSONResponse
 from starlette.middleware.base import BaseHTTPMiddleware
 
+from app.admin import router as admin_router
 from app.auth.mailer import Mailer, build_mailer
 from app.auth.router import router as auth_router
 from app.auth.security import SlidingWindowRateLimiter
 from app.config import Settings, get_settings
 from app.crypto import PayloadCipher, PayloadCryptoError
 from app.db.session import Database
+from app.diagnostics import DiagnosticReportRequest
+from app.diagnostics import router as diagnostics_router
 from app.ingest.router import router as ingest_router
 from app.ingest.schemas import IngestRequest
 from app.mcp_server.rest_router import router as health_router
@@ -68,6 +71,8 @@ def create_app(settings: Settings | None = None, *, mailer: Mailer | None = None
         email_subnet_limiter=SlidingWindowRateLimiter(
             cfg.email_code_subnet_max_per_hour, window_seconds=3600.0
         ),
+        diagnostic_ip_limiter=SlidingWindowRateLimiter(6, max_keys=4096),
+        diagnostic_total_limiter=SlidingWindowRateLimiter(60),
     )
 
     mcp_server = build_mcp_server(runtime)
@@ -127,7 +132,7 @@ def create_app(settings: Settings | None = None, *, mailer: Mailer | None = None
             content = exc.detail
         else:
             content = {"code": "http_error", "detail": str(exc.detail)}
-        return JSONResponse(status_code=exc.status_code, content=content)
+        return JSONResponse(status_code=exc.status_code, content=content, headers=exc.headers)
 
     @app.exception_handler(PayloadCryptoError)
     async def crypto_exception_handler(request: Request, exc: PayloadCryptoError):
@@ -167,6 +172,8 @@ def create_app(settings: Settings | None = None, *, mailer: Mailer | None = None
     app.include_router(auth_router)
     app.include_router(ingest_router)
     app.include_router(health_router)
+    app.include_router(diagnostics_router)
+    app.include_router(admin_router)
     app.mount("/mcp", mcp_asgi)
 
     def custom_openapi() -> dict[str, object]:
@@ -202,6 +209,19 @@ def create_app(settings: Settings | None = None, *, mailer: Mailer | None = None
                     }
                 },
             }
+        diagnostic_schema = DiagnosticReportRequest.model_json_schema(
+            ref_template="#/components/schemas/{model}"
+        )
+        components.update(diagnostic_schema.pop("$defs", {}))
+        components["DiagnosticReportRequest"] = diagnostic_schema
+        schema["paths"]["/v1/diagnostics/reports"]["post"]["requestBody"] = {
+            "required": True,
+            "content": {
+                "application/json": {
+                    "schema": {"$ref": "#/components/schemas/DiagnosticReportRequest"}
+                }
+            },
+        }
         app.openapi_schema = schema
         return schema
 

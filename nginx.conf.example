@@ -21,6 +21,8 @@ map $remote_addr $vb_masked_ip {
 limit_req_zone $binary_remote_addr zone=vb_auth_ip:10m rate=10r/m;
 limit_req_zone $binary_remote_addr zone=vb_send_code_ip:10m rate=3r/m;
 limit_req_zone $vb_masked_ip       zone=vb_send_code_net:10m rate=10r/m;
+limit_req_zone $binary_remote_addr zone=vb_diagnostics_ip:10m rate=6r/m;
+limit_req_zone $server_name        zone=vb_diagnostics_total:1m rate=60r/m;
 
 log_format vitabridge_sanitized escape=json
     '{"ts":"$time_iso8601",'
@@ -47,6 +49,10 @@ server {
         root /var/www/certbot;
         default_type "text/plain";
         try_files $uri =404;
+    }
+
+    location ~ ^/(admin|v1/diagnostics)(/|$) {
+        return 404;
     }
 
     location / {
@@ -95,6 +101,38 @@ server {
     add_header X-Robots-Tag "noindex, nofollow" always;
 
     limit_req_status 429;
+
+    location ~ ^/v1/diagnostics/reports/?$ {
+        client_max_body_size 32k;
+        client_body_timeout 10s;
+        limit_req zone=vb_diagnostics_ip burst=5 nodelay;
+        limit_req zone=vb_diagnostics_total burst=20 nodelay;
+        # Request-level errors can include the full request line and query.
+        error_log /var/log/nginx/vitabridge-error.log crit;
+        proxy_pass http://127.0.0.1:8000;
+        proxy_http_version 1.1;
+        proxy_set_header Connection "";
+        proxy_set_header Host $host;
+        proxy_set_header Authorization "";
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header X-Forwarded-Proto $scheme;
+    }
+
+    location ~ ^/admin(/|$) {
+        error_log /var/log/nginx/vitabridge-error.log crit;
+        # The maintenance pages only read data and have no request body.
+        proxy_pass_request_body off;
+        proxy_pass http://127.0.0.1:8000;
+        proxy_http_version 1.1;
+        proxy_set_header Connection "";
+        proxy_set_header Content-Length "";
+        proxy_set_header Host $host;
+        proxy_set_header Authorization $http_authorization;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header X-Forwarded-Proto $scheme;
+    }
 
     location = /v1/auth/email/send-code {
         limit_req zone=vb_send_code_ip burst=3 nodelay;

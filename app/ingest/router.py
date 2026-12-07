@@ -10,30 +10,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.auth.security import SyncPrincipal
 from app.ingest.processor import process_ingest
 from app.ingest.schemas import IngestRequest, IngestResponse
+from app.request_body import read_bounded_body
 from app.state import AppRuntime, get_db_session, get_runtime, require_sync_principal
 
 router = APIRouter(prefix="/v1", tags=["ingest"])
-
-
-async def _read_bounded_body(request: Request, max_bytes: int) -> bytes:
-    """Streams request bytes with a strict upper bound (guards against oversized bodies)."""
-    chunks: list[bytes] = []
-    total = 0
-    async for chunk in request.stream():
-        if not chunk:
-            continue
-        total += len(chunk)
-        if total > max_bytes:
-            raise HTTPException(
-                status_code=status.HTTP_413_CONTENT_TOO_LARGE,
-                detail={
-                    "code": "payload_too_large",
-                    "detail": f"Request body exceeds maximum size of {max_bytes} bytes.",
-                    "max_bytes": max_bytes,
-                },
-            )
-        chunks.append(chunk)
-    return b"".join(chunks)
 
 
 def _decompress_gzip_bounded(raw: bytes, max_bytes: int) -> bytes:
@@ -78,7 +58,7 @@ async def ingest_batch(
     session: AsyncSession = Depends(get_db_session),
 ) -> IngestResponse:
     max_bytes = runtime.settings.max_ingest_bytes
-    raw = await _read_bounded_body(request, max_bytes)
+    raw = await read_bounded_body(request, max_bytes)
     encoding = (request.headers.get("content-encoding") or "").strip().lower()
     if encoding == "gzip":
         raw = _decompress_gzip_bounded(raw, max_bytes)

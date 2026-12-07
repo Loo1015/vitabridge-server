@@ -38,6 +38,7 @@ def build_engine(database_url: str) -> AsyncEngine:
     engine = create_async_engine(
         database_url,
         echo=False,
+        hide_parameters=True,
         future=True,
         connect_args=connect_args,
     )

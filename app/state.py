@@ -32,6 +32,8 @@ class AppRuntime:
     mailer: Mailer
     email_ip_limiter: SlidingWindowRateLimiter
     email_subnet_limiter: SlidingWindowRateLimiter
+    diagnostic_ip_limiter: SlidingWindowRateLimiter
+    diagnostic_total_limiter: SlidingWindowRateLimiter
 
 
 def get_runtime(request: Request) -> AppRuntime:

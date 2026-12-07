@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from functools import lru_cache
 
-from pydantic import Field, field_validator
+from pydantic import Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -81,6 +81,7 @@ class Settings(BaseSettings):
 
     auth_rate_limit_per_minute: int = Field(default=20, ge=1, le=600)
     trust_proxy_headers: bool = True
+    admin_secret: SecretStr = SecretStr("")
 
     @field_validator("public_base_url", "resend_api_base")
     @classmethod
@@ -104,6 +105,9 @@ class Settings(BaseSettings):
         return v.strip()
 
     def validate_runtime(self) -> None:
+        secret = self.admin_secret.get_secret_value()
+        if secret and (len(secret) < 32 or any(not 33 <= ord(char) <= 126 for char in secret)):
+            raise ValueError("ADMIN_SECRET must be empty or at least 32 printable non-space ASCII characters.")
         if not self.auth_allow_email and not self.auth_allow_anonymous:
             raise ValueError("At least one of AUTH_ALLOW_EMAIL or AUTH_ALLOW_ANONYMOUS must be true.")
         provider = self.mail_provider.lower()

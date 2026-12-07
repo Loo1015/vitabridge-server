@@ -161,6 +161,14 @@ sudo certbot renew --dry-run
 
 ---
 
+## Device diagnostics and maintenance
+
+The app can submit structured diagnostics over HTTPS to `POST /v1/diagnostics/reports` without an account. Send uncompressed JSON up to 32 KiB and reuse the same `report_id` on retry. The first submission keeps its original content and 30-day expiry. The application allows six requests per IP per minute and 60 total per minute per process. The supplied Nginx config also limits traffic at the proxy.
+
+The read-only dashboard is disabled by default. Set a separate random `ADMIN_SECRET` in the server's `.env` (see `.env.example`), recreate the container, and open `/admin` on your HTTPS host. Use browser HTTP Basic sign-in with username `admin` and the configured secret as the password. The dashboard shows aggregate account, sync and capacity metrics and the report inbox at `/admin/reports`. When `DATA_ENCRYPTION_KEY` is configured, report descriptions, optional contact email and event details are encrypted at rest.
+
+---
+
 ## Connect App & AI Assistants
 
 ### 1. Point VitaBridge App to Your Server

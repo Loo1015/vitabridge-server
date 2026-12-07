@@ -16,6 +16,19 @@ class Base(DeclarativeBase):
     pass
 
 
+class DiagnosticReport(Base):
+    __tablename__ = "diagnostic_reports"
+
+    report_id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    model: Mapped[str] = mapped_column(String(120), nullable=False)
+    firmware: Mapped[str] = mapped_column(String(120), nullable=False)
+    app_version: Mapped[str] = mapped_column(String(120), nullable=False)
+    category: Mapped[str] = mapped_column(String(16), nullable=False)
+    payload_json: Mapped[str] = mapped_column(Text, nullable=False)
+    received_at: Mapped[int] = mapped_column(BigInteger, nullable=False, index=True)
+    expires_at: Mapped[int] = mapped_column(BigInteger, nullable=False, index=True)
+
+
 class Account(Base):
     """Cloud hot-cache account supporting email+password (default) and optional anonymous mode.
 

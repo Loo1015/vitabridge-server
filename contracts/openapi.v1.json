@@ -148,6 +148,139 @@
         "title": "DeleteAccountResponse",
         "type": "object"
       },
+      "DiagnosticEvent": {
+        "additionalProperties": false,
+        "properties": {
+          "elapsed_ms": {
+            "maximum": 86400000,
+            "minimum": 0,
+            "title": "Elapsed Ms",
+            "type": "integer"
+          },
+          "outcome": {
+            "enum": [
+              "started",
+              "success",
+              "failed",
+              "observed"
+            ],
+            "title": "Outcome",
+            "type": "string"
+          },
+          "stage": {
+            "enum": [
+              "scan",
+              "pair",
+              "connection",
+              "sync",
+              "driver"
+            ],
+            "title": "Stage",
+            "type": "string"
+          }
+        },
+        "required": [
+          "stage",
+          "outcome",
+          "elapsed_ms"
+        ],
+        "title": "DiagnosticEvent",
+        "type": "object"
+      },
+      "DiagnosticReportRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "android_version": {
+            "maxLength": 120,
+            "title": "Android Version",
+            "type": "string"
+          },
+          "app_version": {
+            "maxLength": 120,
+            "title": "App Version",
+            "type": "string"
+          },
+          "category": {
+            "enum": [
+              "pairing",
+              "connection",
+              "sync",
+              "feature",
+              "other"
+            ],
+            "title": "Category",
+            "type": "string"
+          },
+          "contact_email": {
+            "anyOf": [
+              {
+                "maxLength": 254,
+                "pattern": "^[^\\s@<>]+@[^\\s@<>]+\\.[^\\s@<>]+$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Contact Email"
+          },
+          "description": {
+            "maxLength": 4000,
+            "title": "Description",
+            "type": "string"
+          },
+          "events": {
+            "items": {
+              "$ref": "#/components/schemas/DiagnosticEvent"
+            },
+            "maxItems": 100,
+            "title": "Events",
+            "type": "array"
+          },
+          "firmware": {
+            "maxLength": 120,
+            "title": "Firmware",
+            "type": "string"
+          },
+          "model": {
+            "maxLength": 120,
+            "title": "Model",
+            "type": "string"
+          },
+          "report_id": {
+            "format": "uuid",
+            "title": "Report Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "report_id",
+          "model",
+          "firmware",
+          "app_version",
+          "android_version",
+          "category",
+          "description",
+          "events"
+        ],
+        "title": "DiagnosticReportRequest",
+        "type": "object"
+      },
+      "DiagnosticReportResponse": {
+        "properties": {
+          "report_id": {
+            "format": "uuid",
+            "title": "Report Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "report_id"
+        ],
+        "title": "DiagnosticReportResponse",
+        "type": "object"
+      },
       "EmailLoginRequest": {
         "properties": {
           "device_label": {
@@ -1822,6 +1955,50 @@
         "summary": "Register Anonymous Account",
         "tags": [
           "auth-and-account"
+        ]
+      }
+    },
+    "/v1/diagnostics/reports": {
+      "post": {
+        "description": "Submit an account-free diagnostic report over HTTPS. Retained for 30 days.",
+        "operationId": "submit_report_v1_diagnostics_reports_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DiagnosticReportRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DiagnosticReportResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "413": {
+            "description": "Request body exceeds 32 KiB"
+          },
+          "415": {
+            "description": "Expected uncompressed application/json"
+          },
+          "422": {
+            "description": "Invalid diagnostic report"
+          },
+          "429": {
+            "description": "Too many requests"
+          }
+        },
+        "summary": "Submit Report",
+        "tags": [
+          "diagnostics"
         ]
       }
     },

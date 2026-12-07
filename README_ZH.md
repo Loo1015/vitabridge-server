@@ -159,6 +159,14 @@ sudo certbot renew --dry-run
 
 ---
 
+## 设备诊断与维护后台
+
+App 可通过 HTTPS 向 `POST /v1/diagnostics/reports` 提交结构化诊断，无需注册或登录。请求使用不超过 32 KiB 的未压缩 JSON，重试沿用原 `report_id`。服务端保留首次提交的内容及 30 天有效期。应用层每个 IP 每分钟最多 6 次请求，每个进程合计最多 60 次，随附的 Nginx 配置也在代理层限流。
+
+只读后台默认关闭。请在服务端 `.env` 设置独立的随机 `ADMIN_SECRET`（参见 `.env.example`），重新创建容器，再通过 HTTPS 打开 `/admin`。在浏览器登录框输入用户名 `admin`，密码为配置的密钥。概览展示账号、同步与容量统计，`/admin/reports` 提供报告筛选和详情。配置 `DATA_ENCRYPTION_KEY` 后，报告描述、选填邮箱和事件详情在数据库中加密保存。
+
+---
+
 ## 连接 App 与 AI 助理
 
 ### 1. 在 VitaBridge App 切换自托管节点
