@@ -1,0 +1,208 @@
+<svg xmlns="http://www.w3.org/2000/svg"
+     width="1200" height="396" viewBox="0 0 1200 396"
+     role="img" aria-labelledby="vbs-arch-light-title vbs-arch-light-desc">
+  <title id="vbs-arch-light-title">vitabridge-server Data Flow &amp; Trust Boundary (Light)</title>
+  <desc id="vbs-arch-light-desc">Three-zone data flow: VitaBridge Android app sends gzip batches to POST /v1/ingest with a short-lived Sync JWT; vitabridge-server behind Nginx TLS strips identity PII and unstructured raw sensor keys, optionally encrypts payloads with AES-256-GCM into SQLite WAL with rolling 30-day live and 7-day backfill TTL; AI assistants query read-only POST /mcp (9 tools) and GET /v1/health/* using scoped vb_mcp_* API keys.</desc>
+
+  <defs>
+    <pattern id="vbs-light-dots" width="24" height="24" patternUnits="userSpaceOnUse">
+      <circle cx="12" cy="12" r="0.9" fill="#94A3B8" opacity="0.28"/>
+    </pattern>
+    <marker id="vbs-light-arr-green" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#16A34A"/>
+    </marker>
+    <marker id="vbs-light-arr-sky" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#0EA5E9"/>
+    </marker>
+    <marker id="vbs-light-arr-slate" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#64748B"/>
+    </marker>
+  </defs>
+
+  <!-- Canvas -->
+  <rect width="1200" height="396" rx="26" fill="#F2F5F7"/>
+  <rect x="1" y="1" width="1198" height="394" rx="25" fill="url(#vbs-light-dots)" stroke="#DCE3EC" stroke-width="1.8"/>
+
+  <!-- Header -->
+  <g transform="translate(32 24)">
+    <rect width="38" height="38" rx="11" fill="#FFFFFF" stroke="#DCE3EC" stroke-width="1.2"/>
+    <circle cx="14.8" cy="19" r="7.4" fill="none" stroke="#0EA5E9" stroke-width="2.2"/>
+    <circle cx="23.2" cy="19" r="7.4" fill="none" stroke="#16A34A" stroke-width="2.2"/>
+    <path d="M 11 19 H 15 L 17 15 L 19.6 23 L 21.4 19 H 27"
+          fill="none" stroke="#0F172A" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+
+    <text x="52" y="26"
+          font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif"
+          font-size="22" font-weight="800" fill="#0F172A">Rolling Hot Cache · Strictly Read-Only AI Access</text>
+    <text x="1136" y="24" text-anchor="end"
+          font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace"
+          font-size="13" font-weight="600" fill="#64748B">FastAPI · SQLite WAL · MCP v2</text>
+  </g>
+
+  <!-- Zone 1: Android Source -->
+  <rect x="32" y="92" width="258" height="252" rx="20"
+        fill="#FFFFFF" fill-opacity="0.48" stroke="#CBD5E1" stroke-width="1.4"/>
+  <rect x="50" y="80" width="120" height="24" rx="12" fill="#F2F5F7" stroke="#CBD5E1" stroke-width="1.1"/>
+  <text x="110" y="96" text-anchor="middle"
+        font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace"
+        font-size="11.5" font-weight="700" fill="#475569">01 · SOURCE</text>
+
+  <!-- Card: VitaBridge App -->
+  <rect x="48" y="114" width="226" height="122" rx="16" fill="#FFFFFF" stroke="#DCE3EC" stroke-width="1.3"/>
+  <circle cx="70" cy="138" r="4.5" fill="#16A34A"/>
+  <text x="82" y="143"
+        font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif"
+        font-size="18.5" font-weight="800" fill="#0F172A">VitaBridge App</text>
+  <text x="64" y="169"
+        font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif"
+        font-size="13.5" font-weight="500" fill="#475569">Local DB is sole source of truth</text>
+  <rect x="64" y="190" width="84" height="27" rx="8" fill="#DCFCE7"/>
+  <text x="106" y="208" text-anchor="middle"
+        font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace"
+        font-size="11.5" font-weight="700" fill="#15803D">Sync JWT</text>
+  <rect x="156" y="190" width="102" height="27" rx="8" fill="#F1F5F9"/>
+  <text x="207" y="208" text-anchor="middle"
+        font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace"
+        font-size="11.5" font-weight="600" fill="#334155">gzip ≤ 1 MiB</text>
+
+  <!-- Card: Opt-in Controls -->
+  <rect x="48" y="250" width="226" height="78" rx="16" fill="#FFFFFF" stroke="#DCE3EC" stroke-width="1.3"/>
+  <text x="64" y="276"
+        font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif"
+        font-size="15.5" font-weight="700" fill="#0F172A">Client-Side Controls</text>
+  <text x="64" y="297"
+        font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif"
+        font-size="12.5" font-weight="500" fill="#475569">Notes &amp; routes off by default</text>
+  <text x="64" y="315"
+        font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif"
+        font-size="12.5" font-weight="500" fill="#64748B">Routes trimmed 200 m at ends</text>
+
+  <!-- Zone 2: Server Trust Boundary -->
+  <rect x="404" y="92" width="392" height="252" rx="20"
+        fill="#E0F2FE" fill-opacity="0.28" stroke="#0EA5E9" stroke-width="1.8" stroke-dasharray="7 5"/>
+  <rect x="424" y="80" width="204" height="24" rx="12" fill="#F2F5F7" stroke="#0EA5E9" stroke-width="1.2"/>
+  <circle cx="440" cy="92" r="3.5" fill="#0EA5E9"/>
+  <text x="451" y="96"
+        font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace"
+        font-size="11.5" font-weight="700" fill="#0369A1">02 · VITABRIDGE-SERVER</text>
+
+  <!-- Nginx Bar -->
+  <rect x="422" y="114" width="356" height="36" rx="11" fill="#FFFFFF" stroke="#BAE6FD" stroke-width="1.2"/>
+  <text x="600" y="136.5" text-anchor="middle"
+        font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif"
+        font-size="13.5" font-weight="700" fill="#0369A1">Nginx TLS 1.2/1.3 · Masked IP · No Body / Token Logs</text>
+
+  <!-- Filter + Crypto cards -->
+  <rect x="422" y="162" width="166" height="82" rx="15" fill="#FFFFFF" stroke="#DCE3EC" stroke-width="1.3"/>
+  <text x="438" y="188"
+        font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif"
+        font-size="16" font-weight="800" fill="#0F172A">Ingest Filter</text>
+  <text x="438" y="210"
+        font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif"
+        font-size="12.8" font-weight="500" fill="#475569">Strip PII &amp; raw MAC</text>
+  <text x="438" y="229"
+        font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif"
+        font-size="12.8" font-weight="500" fill="#64748B">Validate schema caps</text>
+
+  <line x1="588" y1="203" x2="609" y2="203" stroke="#64748B" stroke-width="1.8" marker-end="url(#vbs-light-arr-slate)"/>
+
+  <rect x="612" y="162" width="166" height="82" rx="15" fill="#FFFFFF" stroke="#DCE3EC" stroke-width="1.3"/>
+  <text x="628" y="188"
+        font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif"
+        font-size="16" font-weight="800" fill="#0F172A">At-Rest Crypto</text>
+  <text x="628" y="210"
+        font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace"
+        font-size="12.2" font-weight="700" fill="#0369A1">AES-256-GCM</text>
+  <text x="628" y="229"
+        font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif"
+        font-size="12.8" font-weight="500" fill="#64748B">HMAC email lookup</text>
+
+  <!-- SQLite WAL card -->
+  <rect x="422" y="256" width="356" height="72" rx="15" fill="#FFFFFF" stroke="#DCE3EC" stroke-width="1.3"/>
+  <text x="438" y="282"
+        font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif"
+        font-size="16.5" font-weight="800" fill="#0F172A">SQLite WAL · Rolling Cache</text>
+  <rect x="438" y="294" width="90" height="23" rx="7" fill="#DCFCE7"/>
+  <circle cx="451" cy="305.5" r="3" fill="#16A34A"/>
+  <text x="460" y="309.5"
+        font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace"
+        font-size="11.2" font-weight="700" fill="#15803D">30d live</text>
+  <rect x="536" y="294" width="110" height="23" rx="7" fill="#FFEDD5"/>
+  <circle cx="549" cy="305.5" r="3" fill="#EA580C"/>
+  <text x="558" y="309.5"
+        font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace"
+        font-size="11.2" font-weight="700" fill="#C2410C">7d backfill</text>
+  <rect x="654" y="294" width="108" height="23" rx="7" fill="#F1F5F9"/>
+  <text x="708" y="309.5" text-anchor="middle"
+        font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace"
+        font-size="11.2" font-weight="600" fill="#334155">auto TTL purge</text>
+
+  <!-- Zone 3: Read-Only AI Consumers -->
+  <rect x="910" y="92" width="258" height="252" rx="20"
+        fill="#FFFFFF" fill-opacity="0.48" stroke="#CBD5E1" stroke-width="1.4"/>
+  <rect x="928" y="80" width="150" height="24" rx="12" fill="#F2F5F7" stroke="#CBD5E1" stroke-width="1.1"/>
+  <text x="1003" y="96" text-anchor="middle"
+        font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace"
+        font-size="11.5" font-weight="700" fill="#475569">03 · READ-ONLY AI</text>
+
+  <!-- Card: Remote MCP -->
+  <rect x="926" y="114" width="226" height="101" rx="16" fill="#FFFFFF" stroke="#BAE6FD" stroke-width="1.4"/>
+  <circle cx="946" cy="138" r="4.5" fill="#0EA5E9"/>
+  <text x="958" y="143"
+        font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif"
+        font-size="18" font-weight="800" fill="#0F172A">Remote MCP</text>
+  <rect x="942" y="155" width="90" height="24" rx="7" fill="#E0F2FE"/>
+  <text x="987" y="171" text-anchor="middle"
+        font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace"
+        font-size="11.5" font-weight="700" fill="#0369A1">POST /mcp</text>
+  <text x="942" y="199"
+        font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif"
+        font-size="13" font-weight="500" fill="#475569">9 read-only tools · stateless JSON</text>
+
+  <!-- Card: REST API -->
+  <rect x="926" y="227" width="226" height="101" rx="16" fill="#FFFFFF" stroke="#DCE3EC" stroke-width="1.3"/>
+  <circle cx="946" cy="251" r="4.5" fill="#0EA5E9"/>
+  <text x="958" y="256"
+        font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif"
+        font-size="18" font-weight="800" fill="#0F172A">REST API</text>
+  <rect x="942" y="268" width="110" height="24" rx="7" fill="#E0F2FE"/>
+  <text x="997" y="284" text-anchor="middle"
+        font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace"
+        font-size="11.5" font-weight="700" fill="#0369A1">/v1/health/*</text>
+  <text x="942" y="312"
+        font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif"
+        font-size="13" font-weight="500" fill="#475569">Public /guide · up to 10 API keys</text>
+
+  <!-- Connector 1 -> 2 (Write / Sync) -->
+  <line x1="290" y1="185" x2="399" y2="185" stroke="#16A34A" stroke-width="2.4" marker-end="url(#vbs-light-arr-green)"/>
+  <rect x="303" y="153" width="88" height="22" rx="7" fill="#DCFCE7"/>
+  <text x="347" y="168" text-anchor="middle"
+        font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace"
+        font-size="10.8" font-weight="700" fill="#15803D">WRITE ONLY</text>
+  <text x="347" y="205" text-anchor="middle"
+        font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace"
+        font-size="11.5" font-weight="700" fill="#334155">/v1/ingest</text>
+  <text x="347" y="221" text-anchor="middle"
+        font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif"
+        font-size="11.5" font-weight="500" fill="#64748B">HTTPS · atomic</text>
+
+  <!-- Connector 2 -> 3 (Read-Only Split) -->
+  <path d="M 796 221 H 853 V 164 H 905" fill="none" stroke="#0EA5E9" stroke-width="2.4" stroke-linejoin="round" marker-end="url(#vbs-light-arr-sky)"/>
+  <path d="M 853 221 V 278 H 905" fill="none" stroke="#0EA5E9" stroke-width="2.4" stroke-linejoin="round" marker-end="url(#vbs-light-arr-sky)"/>
+  <rect x="807" y="199" width="92" height="44" rx="10" fill="#E0F2FE" stroke="#BAE6FD" stroke-width="1.2"/>
+  <text x="853" y="218" text-anchor="middle"
+        font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace"
+        font-size="11.2" font-weight="700" fill="#0369A1">vb_mcp_*</text>
+  <text x="853" y="234" text-anchor="middle"
+        font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif"
+        font-size="10.2" font-weight="600" fill="#0369A1" opacity="0.82">writes → 403</text>
+
+  <!-- Footer Legend -->
+  <g transform="translate(36 373)">
+    <circle cx="6" cy="-4" r="4" fill="#16A34A"/>
+    <text x="16" y="0" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="12.5" font-weight="600" fill="#475569">Sync JWT (mobile ingest &amp; account)</text>
+    <circle cx="268" cy="-4" r="4" fill="#0EA5E9"/>
+    <text x="278" y="0" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="12.5" font-weight="600" fill="#475569">Read-only vb_mcp_* keys (SHA-256 hashed)</text>
+    <text x="1128" y="0" text-anchor="end" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="12.5" font-weight="600" fill="#64748B">Not E2EE · Decrypts briefly in memory to aggregate queries</text>
+  </g>
+</svg>

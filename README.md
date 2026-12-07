@@ -1,92 +1,298 @@
-# vitabridge-server
+<h1 align="center">vitabridge-server</h1>
 
-Open-source, privacy-focused, rolling hot-cache backend for **VitaBridge**. It accepts structured, privacy-filtered health updates over HTTPS from the Android app and exposes strictly read-only **REST APIs (`/v1/health/*`)** plus a stateless **remote MCP Server endpoint (`/mcp`)** for personal AI assistants.
+<p align="center">
+  <strong>Open-source companion backend for <a href="https://github.com/Loo1015/VitaBridge">VitaBridge</a>: rolling hot cache · remote MCP Server · read-only REST API</strong><br/>
+  Receives structured health updates over HTTPS from the Android app and serves strictly read-only queries to personal AI assistants
+</p>
 
-## Honest Security & Privacy Model
+<p align="center">
+  <a href="pyproject.toml"><img src="https://img.shields.io/badge/Python-3.12%2B-0EA5E9.svg?style=flat-square" alt="Python 3.12+" /></a>
+  <a href="#mcp-tools--api-reference"><img src="https://img.shields.io/badge/MCP_Server-9_Tools-0284C7.svg?style=flat-square" alt="MCP Server: 9 Tools" /></a>
+  <a href="#security--privacy-model"><img src="https://img.shields.io/badge/Storage-SQLite_WAL_%C2%B7_AES--256--GCM-16A34A.svg?style=flat-square" alt="Storage: SQLite WAL · AES-256-GCM" /></a>
+  <a href="https://github.com/Loo1015/VitaBridge"><img src="https://img.shields.io/badge/Companion-VitaBridge_v0.1.0-475569.svg?style=flat-square" alt="Companion: VitaBridge v0.1.0" /></a>
+</p>
 
-> **This server is NOT end-to-end encrypted (E2EE).**
+<p align="center">
+  <strong>English</strong> &nbsp;|&nbsp; <a href="README_ZH.md">简体中文</a>
+</p>
 
-- **Transport encryption**: Mandatory HTTPS (TLS) in production via Nginx reverse proxy (`nginx.conf.example` + Let's Encrypt / Certbot).
-- **Optional database encryption at rest (True 1A)**: When `DATA_ENCRYPTION_KEY` (32-byte AES-256 key) is configured, every `payload_json` column in `health_records`, `health_events`, and `device_snapshots` is encrypted with **AES-256-GCM** (`enc:v1:` prefix, random 96-bit nonce, AAD bound to `account_id:record_type`). SQLite tables contain **zero plaintext numeric health columns** (only index & TTL metadata: `account_id`, `record_type`, `record_key`, `local_date`, `recorded_at`, `expires_at`). To perform SQL-range queries and aggregation, the server holds `DATA_ENCRYPTION_KEY` in memory and decrypts records briefly while answering a request.
-  - Plaintext rows (created in dev with an empty key) and `enc:v1:` rows coexist seamlessly on read.
-  - Because the server holds the decryption key, static encryption protects against offline SQLite file leaks, **not** against a compromised live VPS or the server operator. Users requiring zero third-party trust should self-host with Docker or use VitaBridge's offline Local Folder (JSONL) export / self-hosted Webhook.
-- **30-day rolling hot cache (NOT a backup)**: Your phone's local database is the **sole source of truth**. Live syncs expire after `RETENTION_DAYS` (default `30` days); on-demand historical backfills (`90d` / `1y` / `all`) expire after `BACKFILL_RETENTION_DAYS` (default `7` days). Purge runs strictly by `expires_at < now`, never by `recorded_at`. The server does not back up health databases.
-- **Minimal accounts (Email OTP default, optional anonymous mode)**: By default (`AUTH_ALLOW_EMAIL=true`, `AUTH_ALLOW_ANONYMOUS=false`), accounts register/login/reset passwords via email + 6-digit OTP verification code and password (Argon2id hash). Emails are **never stored in plaintext** — the DB keeps only an HMAC-SHA256 `email_hash` (unique index) and an AES-256-GCM `email_encrypted` value for masked display, with pluggable SMTP / Resend mailers and built-in anti-abuse quotas. Self-hosted instances can optionally enable anonymous `account_id` + `recovery_code` mode (`AUTH_ALLOW_ANONYMOUS=true`, zero email collected).
-- **Strict read/write token separation & multiple labeled API keys**:
-  - Mobile sync uses short-lived JWT `access_token` (`scope=sync`) + rotating `refresh_token`.
-  - AI assistants receive strictly read-only `vb_mcp_xxx` API keys (stored as SHA-256 hashes, rejected with `403` on write/account routes). Each account supports **multiple labeled read-only keys** (for separate Agents/devices) that can be created and revoked individually without disconnecting other Agents.
-- **Blacklist enforced on both phone and server**: GPS `route` coordinates, raw minute/second sensor arrays (`samples`, `hr_series`, `speed_samples`, `deltas`), raw Bluetooth MAC addresses, avatars, phone numbers, and notification bodies are stripped before upload and stripped recursively again on ingest.
-- **No body / token logging**: Uvicorn runs with `--no-access-log`, exception handlers never log request bodies or tokens, and `nginx.conf.example` logs only `$uri` (never `$request` / `$request_uri`), masks IPs (`/24` & `/48`), and omits `Authorization` and `Cookie` headers.
+<p align="center">
+  <a href="#quick-start">Quick Start</a> &nbsp;·&nbsp;
+  <a href="#connect-app--ai-assistants">Connect AI</a> &nbsp;·&nbsp;
+  <a href="#mcp-tools--api-reference">API Reference</a> &nbsp;·&nbsp;
+  <a href="#security--privacy-model">Security &amp; Privacy</a> &nbsp;·&nbsp;
+  <a href="#local-development">Development</a> &nbsp;·&nbsp;
+  <a href="#contributing">Contributing</a>
+</p>
 
-## Quick Start (Docker Compose)
+> **中文简介：**[VitaBridge](https://github.com/Loo1015/VitaBridge) 配套开源热缓存后端（FastAPI + SQLite WAL + Docker + Nginx），提供无状态远程 **MCP Server（`/mcp`，9 个只读工具）** 与只读 **REST API（`/v1/health/*`）**，支持可选 AES-256-GCM 静态加密。只想直接用 App？官方节点 `https://api.vitabridge.org` 已内置。**[阅读完整中文文档 →](README_ZH.md)**
+
+> [!TIP]
+> **Just want to connect your phone to an AI assistant without hosting a server?** The official public node **`https://api.vitabridge.org`** is already built into the [VitaBridge](https://github.com/Loo1015/VitaBridge) Android app. This repository is for **self-hosting**, **security auditing**, and **API development**.
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/readme/architecture-dark.svg" />
+    <source media="(prefers-color-scheme: light)" srcset="assets/readme/architecture-light.svg" />
+    <img src="assets/readme/architecture-light.svg" alt="vitabridge-server data flow: VitaBridge Android app posts gzip batches to /v1/ingest with a Sync JWT → Nginx TLS reverse proxy and ingest filter → optional AES-256-GCM encryption and SQLite WAL 30-day rolling cache → AI assistants query /mcp (9 tools) and /v1/health/* REST API with read-only vb_mcp_* keys" width="100%" />
+  </picture>
+</p>
+
+---
+
+## Highlights
+
+- 🔌 **Remote MCP + Read-Only REST** — Stateless Streamable HTTP `/mcp` (9 read-only tools) and `/v1/health/*` share the same query layer, plus a public self-describing `/v1/health/guide` endpoint (Markdown or `?format=json`)
+- 🔑 **Strict Read/Write Separation & Multiple Keys** — Mobile sync uses short-lived JWTs (`scope=sync`, 60 min) + rotating refresh tokens; AI assistants only get read-only `vb_mcp_*` keys (writes return `403`), up to **10 labeled keys** per account that can be revoked independently
+- ⏳ **30-Day Rolling Hot Cache (Not a Backup)** — Your phone's local database is the sole source of truth; live syncs expire after **30 days** and on-demand historical backfills after **7 days**, purged by `expires_at` (backfills never shorten existing 30-day records or emit events)
+- 🔐 **Optional Encryption at Rest & No Plaintext Emails** — Setting `DATA_ENCRYPTION_KEY` encrypts health payloads and emails with AES-256-GCM; SQLite stores zero plaintext numeric health columns, and email lookups use HMAC-SHA256 hashes
+- 🐳 **Single Lightweight Container** — FastAPI + SQLite WAL with no external database; Docker Compose binds `127.0.0.1:8000` only and runs as an unprivileged user on a read-only filesystem (`512 MB` RAM / `1.0` CPU limit)
+
+---
+
+## Quick Start
+
+> Requirements: a Linux VPS, Docker Engine with the Compose plugin, and a domain pointing to the server (HTTPS required).
+
+### 1. Configure `.env` and Generate Secrets
 
 ```bash
+git clone https://github.com/Loo1015/vitabridge-server.git
+cd vitabridge-server
 cp .env.example .env
-# Generate JWT_SECRET and DATA_ENCRYPTION_KEY:
+
+# Generate strong secrets and paste them into .env
 python3 -c "import secrets; print('JWT_SECRET=' + secrets.token_urlsafe(48))"
 python3 -c "import secrets; print('DATA_ENCRYPTION_KEY=' + secrets.token_hex(32))"
-# Edit .env with PUBLIC_BASE_URL=https://api.your-domain.com (and optional INVITE_CODE)
-
-docker compose up -d --build
 ```
 
-### Reverse Proxy & HTTPS (Nginx + Certbot on Ubuntu/Debian)
+Update `PUBLIC_BASE_URL` in `.env` (for example `https://api.your-domain.com`), then pick **one** authentication mode:
+
+> [!IMPORTANT]
+> `docker-compose.yml` sets `APP_ENV=production`. In production, keeping the default `AUTH_ALLOW_EMAIL=true` together with `MAIL_PROVIDER=console` exits immediately on startup validation—configure either Option A or Option B below before starting.
+
+**Option A: Personal self-hosting (no mail server required)**
+
+```env
+AUTH_ALLOW_EMAIL=false
+AUTH_ALLOW_ANONYMOUS=true
+```
+
+Accounts use a generated `account_id` + `recovery_code` with zero email collected.
+
+**Option B: Multi-user or public node (email OTP + password)**
+
+```env
+AUTH_ALLOW_EMAIL=true
+AUTH_ALLOW_ANONYMOUS=false
+MAIL_PROVIDER=smtp   # or resend
+MAIL_FROM=noreply@your-domain.com
+# Optional: gate registration behind an invite code
+INVITE_CODE=
+```
+
+Fill in either `SMTP_HOST` / `SMTP_USERNAME` / `SMTP_PASSWORD` (works with Aliyun DirectMail 465 SSL, Brevo, AWS SES, etc.) or `RESEND_API_KEY` (HTTPS port 443, no mail port needed) following `.env.example`.
+
+### 2. Start the Container & Check Health
+
+```bash
+docker compose up -d --build
+curl -sS http://127.0.0.1:8000/healthz
+```
+
+Expected response:
+
+```json
+{"status":"ok","version":"0.1.0","encryption_enabled":true,"retention_days":30,"backfill_retention_days":7}
+```
+
+### 3. Reverse Proxy & HTTPS (Nginx + Certbot on Ubuntu/Debian)
+
+[`nginx.conf.example`](nginx.conf.example) includes TLS 1.2/1.3 hardening, query-string-free access logs (`$uri` only), IP masking, and edge rate limits:
 
 ```bash
 # 1. Install Nginx and Certbot
 sudo apt update && sudo apt install -y nginx certbot python3-certbot-nginx
 sudo mkdir -p /var/www/certbot
 
-# 2. Issue initial TLS certificate (replace api.your-domain.com; make sure ports 80/443 are open)
-sudo certbot certonly --standalone --pre-hook "systemctl stop nginx" --post-hook "systemctl start nginx" -d api.your-domain.com
+# 2. Issue the initial certificate (open ports 80/443 and replace with your domain)
+sudo certbot certonly --standalone \
+  --pre-hook "systemctl stop nginx" \
+  --post-hook "systemctl start nginx" \
+  -d api.your-domain.com
 
-# 3. Install privacy-hardened Nginx config and replace placeholder domain
+# 3. Install the Nginx config
 sudo cp nginx.conf.example /etc/nginx/sites-available/vitabridge.conf
 sudo sed -i 's/api\.example\.com/api.your-domain.com/g' /etc/nginx/sites-available/vitabridge.conf
 sudo ln -sf /etc/nginx/sites-available/vitabridge.conf /etc/nginx/sites-enabled/vitabridge.conf
 sudo nginx -t && sudo systemctl reload nginx
 
-# 4. Verify auto-renewal dry run (switches renewal to webroot or standalone seamlessly)
+# 4. Verify auto-renewal
 sudo certbot renew --dry-run
 ```
 
-> Tip: After the first certificate is active, you can switch Certbot renewal to zero-downtime webroot mode by running `sudo certbot certonly --webroot -w /var/www/certbot -d api.your-domain.com --deploy-hook "systemctl reload nginx"` (the port-80 block in `nginx.conf.example` already serves `/.well-known/acme-challenge/`).
+> Once the initial certificate is active, you can switch renewal to zero-downtime webroot mode with `sudo certbot certonly --webroot -w /var/www/certbot -d api.your-domain.com --deploy-hook "systemctl reload nginx"` (port 80 already serves `/.well-known/acme-challenge/`).
+
+> [!WARNING]
+> **Keep `DATA_ENCRYPTION_KEY` safe**: rotating or losing it prevents decrypting existing encrypted cache rows (`payload_decryption_error`). Your phone's local database is unaffected—clear cloud cache and re-sync to recover.
+
+<details>
+<summary><strong>Key environment variables (full docs in <code>.env.example</code>)</strong></summary>
+
+| Area | Variable | Default | Notes |
+| --- | --- | --- | --- |
+| Service | `PUBLIC_BASE_URL` | `http://127.0.0.1:8000` | Public HTTPS URL shown in `/v1/health/guide` |
+| Auth | `JWT_SECRET` | — | Required in production (`>= 32` random chars) |
+| Crypto | `DATA_ENCRYPTION_KEY` | empty | 32-byte AES-256 key (64-char hex or base64); empty stores plain JSON (plain & encrypted rows coexist on read) |
+| Auth | `AUTH_ALLOW_EMAIL` / `AUTH_ALLOW_ANONYMOUS` | `true` / `false` | At least one must be `true` |
+| Auth | `INVITE_CODE` | empty | Optional invite gate for registration |
+| Mail | `MAIL_PROVIDER` / `MAIL_FROM` | `console` / — | `smtp` / `resend` / `console` (`console` is blocked in production when email auth is enabled) |
+| Abuse | `EMAIL_CODE_GLOBAL_MAX_PER_DAY` | `500` | Persistent UTC daily OTP circuit breaker (`0` disables); set slightly below your provider's daily cap |
+| Abuse | `EMAIL_CODE_SUBNET_MAX_PER_HOUR` / `MAX_TOTAL_ACCOUNTS` | `60` / `0` | Per-`/24` (IPv6 `/48`) hourly OTP cap & global account cap (`0` = unlimited) |
+| Abuse | `EMAIL_BLOCKED_DOMAINS` | empty | Comma-separated blocked email domains (e.g. disposable mail hosts) |
+| Cache | `RETENTION_DAYS` / `BACKFILL_RETENTION_DAYS` | `30` / `7` | Rolling expiry in days (global sweep runs every `PURGE_INTERVAL_MINUTES=60` min) |
+| Quotas | `MAX_INGEST_BYTES` / `MAX_INGEST_ITEMS` | `1048576` / `500` | Per-batch byte cap (both compressed & decompressed) and item cap |
+| Quotas | `MAX_RECORDS_PER_ACCOUNT` / `MAX_MCP_TOKENS_PER_ACCOUNT` | `50000` / `10` | Unexpired record limit & active read-only key limit per account |
+| MCP | `ALLOW_QUERY_TOKEN` | `false` | Enable `?token=` only for MCP clients that cannot send headers (keep query strings out of proxy logs) |
+| MCP | `MCP_ALLOWED_HOSTS` | empty | Comma-separated Host allowlist; enables MCP SDK DNS rebinding protection when set |
+
+</details>
+
+---
+
+## Connect App & AI Assistants
+
+### 1. Point VitaBridge App to Your Server
+
+Open the app → **Settings → VitaBridge cloud account** → **Advanced: self-hosted server** → enter `https://api.your-domain.com`, then sign up or sign in. The app automatically uploads your recent 30-day summaries and gives you a read-only `vb_mcp_*` key plus a one-sentence setup prompt.
+
+### 2. Remote MCP Client Configuration (Streamable HTTP)
+
+Works with Claude Code, Cursor, and other MCP clients supporting Streamable HTTP + Bearer auth (uses stateless JSON responses without long-lived SSE; exact `/mcp` requests rewrite internally to avoid `307` redirects):
+
+```json
+{
+  "mcpServers": {
+    "vitabridge": {
+      "type": "http",
+      "url": "https://api.your-domain.com/mcp",
+      "headers": {
+        "Authorization": "Bearer vb_mcp_your_read_only_key"
+      }
+    }
+  }
+}
+```
+
+### 3. Quick REST Connectivity Check
+
+```bash
+# Public self-describing API guide (for agents without native MCP)
+curl -sS "https://api.your-domain.com/v1/health/guide"
+
+# Verify read-only key and 7-day overview
+curl -sS -H "Authorization: Bearer vb_mcp_your_read_only_key" \
+  "https://api.your-domain.com/v1/health/overview?days=7"
+```
+
+> Responses include a `meta` object with `available_from`, `truncated`, `cursor_expired`, and `hint`. Check these fields before assuming data is missing for a date range.
+
+---
+
+## MCP Tools & API Reference
+
+### Read-Only Health Queries (9 MCP Tools ↔ REST Endpoints)
+
+Every endpoint below (plus `POST /mcp`) requires `Authorization: Bearer vb_mcp_xxx`. Endpoints with `granularity=auto` downsample automatically: `<= 90d` → `day`, `91–365d` → `week`, `> 365d` → `month`.
+
+| REST Endpoint | MCP Tool | Summary & Key Params |
+| --- | --- | --- |
+| `GET /v1/health/overview` | `get_health_overview` | Steps, distance, calories, active minutes, resting/avg/min/max HR, HRV, SpO2, stress, sleep, weight/body fat, and workout counts (`days=7`, `start_date`, `end_date`, `granularity=auto`) |
+| `GET /v1/health/sleep` | `get_sleep_analysis` | Sleep sessions with deep/light/REM/awake minutes, awake count, naps, sleep HR stats; pass `include_stages=true` for per-night stage timelines (`days=14`, `include_naps=true`, `include_stages=false`) |
+| `GET /v1/health/body-composition` | `get_body_composition` | Smart-scale weigh-ins: weight, BMI, calibrated/stabilized body fat %, lean mass, muscle/water/bone mass, BMR, and period deltas (`days=30`) |
+| `GET /v1/health/workouts` | `get_workouts` | Exercise sessions: category, duration, calories, HR & Z1–Z5 zones, distance/pace, coordinate-free `km_splits`, structured strength exercises (with drop-set parts), opt-in notes, and opt-in simplified routes (`days=14`, `category`, `limit=50`) |
+| `GET /v1/health/workouts/{record_key}/series` | `get_workout_series` | High-frequency per-workout curves (`t_sec`, `hr`, `pace_sec_per_km`, `altitude_m`, `cadence_spm`) from the rolling live cache (`max_points=360`, max `3600`) |
+| `GET /v1/health/intraday` | `get_intraday_series` | Single-day intraday curve (`metric=hr\|steps\|stress\|spo2`, `resolution=1h\|15m\|5m\|1m`, default `15m`; `1m` returns compact `[minute_offset, value]` pairs skipping nulls) |
+| `GET /v1/health/vitals` | `get_vitals` | Single-metric trend series (`metric` required, `days=30`, `granularity=auto`) |
+| `GET /v1/health/events` | `get_recent_events` | Live event cursor feed (`scale_weighed`, `morning_wakeup`, `device_synced`, `test_ping`); omitting or passing an expired cursor returns the last 24h only (`cursor`, `since`, `types`, `limit=20`) |
+| `GET /v1/health/devices` | `get_devices_status` | Latest paired wearable/scale snapshots (name, type, battery %, state; truncated address hash only, never raw Bluetooth MAC) |
+
+Supported `metric` values for `get_vitals` (21 total): `steps`, `distance`, `active_kcal`, `total_kcal`, `resting_kcal`, `active_minutes`, `resting_hr`, `avg_hr`, `min_hr`, `max_hr`, `hrv`, `spo2`, `stress`, `hydration`, `elevation_gained`, `respiratory_rate`, `vo2_max`, `blood_pressure`, `blood_glucose`, `body_temperature`, `skin_temperature`.
+
+<details>
+<summary><strong>System, auth, API key, ingest &amp; account endpoints (19 remaining HTTP routes)</strong></summary>
+
+| Group | Method &amp; Path | Auth | Purpose |
+| --- | --- | --- | --- |
+| System | `GET /healthz` | Public | Liveness, encryption status, and retention windows |
+| System | `GET /v1/health/guide` | Public | Self-describing API guide for AI assistants (`?format=markdown\|json`) |
+| System | `GET /v1/auth/capabilities` | Public | Advertised auth modes and whether `INVITE_CODE` is required |
+| Auth | `POST /v1/auth/email/send-code` | Public | Send 6-digit OTP code for registration or password reset (10-min TTL) |
+| Auth | `POST /v1/auth/email/register` | Public | Register with email + OTP + password (optional `INVITE_CODE`) and issue initial `vb_mcp_*` |
+| Auth | `POST /v1/auth/email/login` | Public | Sign in with email + password |
+| Auth | `POST /v1/auth/email/reset-password` | Public | Reset password with email + OTP |
+| Auth | `POST /v1/auth/register` | Public* | Anonymous registration (`account_id` + `recovery_code`, requires `AUTH_ALLOW_ANONYMOUS=true`) |
+| Auth | `POST /v1/auth/login` | Public* | Restore anonymous session (requires `AUTH_ALLOW_ANONYMOUS=true`) |
+| Auth | `POST /v1/auth/refresh` | Public | Rotate `refresh_token` and issue a new `access_token` |
+| Auth | `POST /v1/auth/logout` | Sync JWT | Revoke refresh token(s) |
+| Keys | `GET /v1/mcp/tokens` | Sync JWT | List active labeled read-only `vb_mcp_*` keys (masked prefixes only) |
+| Keys | `POST /v1/mcp/tokens` | Sync JWT | Create an additional labeled read-only `vb_mcp_*` key (shown once) |
+| Keys | `DELETE /v1/mcp/tokens/{token_id}` | Sync JWT | Revoke a single read-only key without disconnecting other agents |
+| Keys | `GET /v1/mcp/credentials` | Sync JWT | Inspect masked key summary, quota, and `available_from` |
+| Keys | `POST /v1/mcp/credentials/rotate` | Sync JWT | Revoke all existing keys and issue one fresh read-only key |
+| Ingest | `POST /v1/ingest` | Sync JWT | Atomic batch UPSERT (`gzip` supported, idempotent by `delivery_id`, `<= 500` items, `<= 1 MiB`, `<= 256 KiB` per record) |
+| Account | `DELETE /v1/account/data` | Sync JWT | Delete all cached health records, events, and device snapshots |
+| Account | `DELETE /v1/account` | Sync JWT | Permanently delete account and cascade-delete all data and keys |
+
+</details>
+
+---
+
+## Security & Privacy Model
+
+> **This server is NOT end-to-end encrypted (E2EE).**
+
+- **Transport & at-rest encryption**: Production deployments enforce HTTPS (TLS 1.2/1.3) via Nginx. When `DATA_ENCRYPTION_KEY` is set, stored health `payload_json` and email values are encrypted with **AES-256-GCM** (random 96-bit nonce, AAD bound to account and record type). Because the server briefly decrypts payloads in memory to compute date-range aggregations, **encryption at rest protects against offline SQLite file leaks, not against a compromised live VPS or server operator**. For zero third-party trust, self-host with Docker or use the app's offline JSONL export.
+- **Ingest filtering & opt-in fields**: Identity and communications PII (Bluetooth MAC addresses, real names, phone numbers, emails, avatars, notification bodies, alarms, watchface files) and legacy unstructured GPS/sensor keys (`route`, `coordinates`, `lat`/`lng`, `samples`, `hr_series`, `speed_samples`, `deltas`, etc.) are stripped recursively (case-insensitive) on ingest. Only bounded structured fields are accepted: **free-text workout notes** and **simplified `route_points`** (`<= 300` points, trimmed 200 m at each endpoint by the app, allowed only on top-level exercise sessions) are **off by default**. Intraday and high-frequency workout curves live only inside the rolling live cache window.
+- **Accounts & credentials**: Passwords use **Argon2id**; read-only `vb_mcp_*` keys are stored as **SHA-256** hashes; emails are never stored in plaintext (only an HMAC-SHA256 unique lookup hash and an encrypted value for masked display).
+- **No body or token logging**: Uvicorn runs with `--no-access-log`, exception handlers log only method, path, and exception class name, and `nginx.conf.example` logs `$uri` (stripping all query strings), masks IPs (IPv4 `/24`, IPv6 `/48`), and omits `Authorization` and `Cookie`.
+- **Bounded ingest & full deletion**: `POST /v1/ingest` streams request bodies with strict compressed and decompressed byte caps (anti-zip-bomb), rejecting `NaN`/`Infinity` and overly deep JSON. Users can wipe all cached cloud data or delete their account at any time without affecting local phone data.
+
+---
 
 ## Local Development
 
+Uses [uv](https://docs.astral.sh/uv/) (Python `>= 3.12`):
+
 ```bash
+uv sync --group dev
 uv run uvicorn app.main:get_app --factory --reload --port 8000
+
+# Run tests and linter
 uv run pytest -q
+uv run ruff check app tests scripts
 ```
 
-## API Overview
+Local dev defaults to `APP_ENV=development` and `MAIL_PROVIDER=console` (OTP codes print directly to stdout), so no real mailer is needed.
 
-| Method & Path | Auth | Purpose |
-|---|---|---|
-| `GET /healthz` | Public | Liveness & retention/encryption flags |
-| `GET /v1/health/guide` | Public | Self-describing Markdown/JSON guide (`?format=json`) for AI assistants |
-| `GET /v1/auth/capabilities` | Public | Advertise enabled auth modes (`email` / `anonymous`) & invite requirement |
-| `POST /v1/auth/email/send-code` | Public | Send 6-digit OTP code for registration or password reset |
-| `POST /v1/auth/email/register` | Public (+ optional `INVITE_CODE`) | Register account via email + OTP + password & issue initial `vb_mcp_xxx` |
-| `POST /v1/auth/email/login` | Public | Sign in with email + password |
-| `POST /v1/auth/email/reset-password` | Public | Reset password using email + OTP code |
-| `POST /v1/auth/register` | Public *(if anonymous enabled)* | Legacy/self-hosted anonymous account creation (`account_id` + `recovery_code`) |
-| `POST /v1/auth/login` | Public *(if anonymous enabled)* | Restore anonymous session via `account_id` + `recovery_code` |
-| `POST /v1/auth/refresh` | Public | Rotate `refresh_token` and issue fresh `access_token` |
-| `POST /v1/auth/logout` | Sync JWT | Revoke refresh token(s) |
-| `GET /v1/mcp/tokens` | Sync JWT | List active labeled read-only `vb_mcp_xxx` API keys (masked prefixes) |
-| `POST /v1/mcp/tokens` | Sync JWT | Create an additional labeled read-only `vb_mcp_xxx` API key |
-| `DELETE /v1/mcp/tokens/{token_id}` | Sync JWT | Revoke one specific read-only API key without affecting others |
-| `GET /v1/mcp/credentials` | Sync JWT | Inspect masked MCP token summary, quota, and `available_from` |
-| `POST /v1/mcp/credentials/rotate` | Sync JWT | Revoke all old `vb_mcp_xxx` tokens and issue one fresh read-only key |
-| `DELETE /v1/account/data` | Sync JWT | Delete all cached health records, events, and device snapshots |
-| `DELETE /v1/account` | Sync JWT | Physically delete account and cascade-delete all data & tokens |
-| `POST /v1/ingest` | Sync JWT | Gzip-capable atomic batch UPSERT (`<= 500` items, `<= 1 MiB`, `50,000` active cap) |
-| `GET /v1/health/overview` | `vb_mcp_xxx` | Rolling overview (`granularity=auto\|day\|week\|month`) |
-| `GET /v1/health/sleep` | `vb_mcp_xxx` | Sleep sessions & stage breakdown / trends |
-| `GET /v1/health/body-composition` | `vb_mcp_xxx` | Weigh-ins, calibrated body fat %, BMI, lean mass & deltas |
-| `GET /v1/health/workouts` | `vb_mcp_xxx` | Structured workouts & HR zones (never GPS routes) |
-| `GET /v1/health/vitals` | `vb_mcp_xxx` | Single-metric trend series |
-| `GET /v1/health/events` | `vb_mcp_xxx` | Live event cursor feed (24h cap on missing/expired cursor) |
-| `GET /v1/health/devices` | `vb_mcp_xxx` | Latest paired device snapshots |
-| `POST /mcp` | `vb_mcp_xxx` | Stateless Streamable HTTP remote MCP (7 read-only tools) |
+When changing routes or Pydantic request/response models, regenerate the OpenAPI snapshot (CI verifies it with `export_openapi.py --check` and checks `/v1/` compatibility with `oasdiff`):
+
+```bash
+uv run python scripts/export_openapi.py
+```
+
+---
+
+## Contributing
+
+Issues and PRs are welcome:
+
+- **Helpful areas**: deployment guides and reverse-proxy templates, mail provider integrations, MCP client compatibility fixes, and tests.
+- **Keep scope focused**: open an Issue first for large changes or new endpoints; keep `/v1/` backward compatible (add optional fields with defaults or new read-only routes).
+- **Before opening a PR**: source lives in `app/` and tests in `tests/`; run `uv run pytest -q` and `uv run ruff check app tests scripts` (plus `export_openapi.py` if routes or schemas changed).
+
+---
+
+## Related
+
+- **[VitaBridge](https://github.com/Loo1015/VitaBridge)** — Open-source Android wearable & smart-scale companion app (based on Gadgetbridge, AGPLv3)

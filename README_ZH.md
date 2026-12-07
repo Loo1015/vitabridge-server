@@ -1,0 +1,296 @@
+<h1 align="center">vitabridge-server</h1>
+
+<p align="center">
+  <strong><a href="https://github.com/Loo1015/VitaBridge">VitaBridge</a> 配套开源后端：滚动热缓存 · 远程 MCP Server · 只读 REST API</strong><br/>
+  接收 Android 客户端通过 HTTPS 同步的结构化健康数据，为个人 AI 助理提供只读查询接口
+</p>
+
+<p align="center">
+  <a href="pyproject.toml"><img src="https://img.shields.io/badge/Python-3.12%2B-0EA5E9.svg?style=flat-square" alt="Python 3.12+" /></a>
+  <a href="#mcp-工具与-api-接口"><img src="https://img.shields.io/badge/MCP_Server-9_Tools-0284C7.svg?style=flat-square" alt="MCP Server: 9 Tools" /></a>
+  <a href="#隐私与安全边界"><img src="https://img.shields.io/badge/Storage-SQLite_WAL_%C2%B7_AES--256--GCM-16A34A.svg?style=flat-square" alt="Storage: SQLite WAL · AES-256-GCM" /></a>
+  <a href="https://github.com/Loo1015/VitaBridge"><img src="https://img.shields.io/badge/Companion-VitaBridge_v0.1.0-475569.svg?style=flat-square" alt="Companion: VitaBridge v0.1.0" /></a>
+</p>
+
+<p align="center">
+  <a href="README.md">English</a> &nbsp;|&nbsp; <strong>简体中文</strong>
+</p>
+
+<p align="center">
+  <a href="#快速部署">快速部署</a> &nbsp;·&nbsp;
+  <a href="#连接-app-与-ai-助理">连接 AI</a> &nbsp;·&nbsp;
+  <a href="#mcp-工具与-api-接口">接口列表</a> &nbsp;·&nbsp;
+  <a href="#隐私与安全边界">隐私与安全</a> &nbsp;·&nbsp;
+  <a href="#本地开发">本地开发</a> &nbsp;·&nbsp;
+  <a href="#参与贡献">参与贡献</a>
+</p>
+
+> [!TIP]
+> **只想把手机连上 AI 助理、不想折腾服务器？** VitaBridge App 已内置官方节点 **`https://api.vitabridge.org`**，直接去 [VitaBridge](https://github.com/Loo1015/VitaBridge) 下载安装即可；本仓库面向**自托管部署**与**开发者审计或二次开发**。
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/readme/architecture-dark.svg" />
+    <source media="(prefers-color-scheme: light)" srcset="assets/readme/architecture-light.svg" />
+    <img src="assets/readme/architecture-light.svg" alt="vitabridge-server 数据流架构：VitaBridge App 携带 Sync JWT 经 gzip 写入 /v1/ingest → Nginx TLS 反代与入库过滤 → 可选 AES-256-GCM 静态加密与 SQLite WAL 30 天滚动缓存 → AI 助理凭只读 vb_mcp_* 密钥访问 /mcp（9 个工具）与 /v1/health/* REST API" width="100%" />
+  </picture>
+</p>
+
+---
+
+## 核心特性
+
+- 🔌 **远程 MCP + 只读 REST 双协议** — 无状态 Streamable HTTP `/mcp`（9 个只读工具）与 `/v1/health/*` 共用同一查询层；提供免鉴权自描述文档 `/v1/health/guide`（支持 Markdown 与 `?format=json`）
+- 🔑 **读写隔离 & 多把只读密钥** — 手机同步使用短期 JWT（`scope=sync`，60 分钟）+ 轮换 Refresh Token；AI 助理仅持只读 `vb_mcp_*` 密钥（写接口返回 `403`），单账号默认最多 **10 把**带标签密钥，可单独撤销
+- ⏳ **30 天滚动热缓存，非云备份** — 手机本地数据库是唯一真源；日常同步默认保留 **30 天**，按需历史补推保留 **7 天**，均按 `expires_at` 自动清理（补推不会缩短已有 30 天记录，也不产生事件通知）
+- 🔐 **可选静态加密 & 零明文邮箱** — 配置 `DATA_ENCRYPTION_KEY` 后健康明细与邮箱均以 AES-256-GCM 加密落盘；SQLite 不存明文健康数值列，邮箱查找仅存 HMAC-SHA256 哈希
+- 🐳 **单容器轻量运行** — FastAPI + SQLite WAL，无需外置数据库；Docker Compose 默认仅监听 `127.0.0.1:8000`，以非 root 只读文件系统运行（`512 MB` 内存 / `1.0` CPU 上限）
+
+---
+
+## 快速部署
+
+> 环境要求：Linux VPS + Docker Engine（含 Compose 插件）+ 指向该主机的域名（HTTPS 必需）。
+
+### 1. 生成配置与密钥
+
+```bash
+git clone https://github.com/Loo1015/vitabridge-server.git
+cd vitabridge-server
+cp .env.example .env
+
+# 生成随机密钥并写入 .env 对应字段
+python3 -c "import secrets; print('JWT_SECRET=' + secrets.token_urlsafe(48))"
+python3 -c "import secrets; print('DATA_ENCRYPTION_KEY=' + secrets.token_hex(32))"
+```
+
+编辑 `.env`，将 `PUBLIC_BASE_URL` 改为你的实际域名（如 `https://api.your-domain.com`），再按使用场景**二选一**配置认证模式：
+
+> [!IMPORTANT]
+> `docker-compose.yml` 默认以 `APP_ENV=production` 启动。生产模式下如果保留默认的 `AUTH_ALLOW_EMAIL=true` 与 `MAIL_PROVIDER=console`，容器会在启动校验阶段直接退出——请务必完成下方 A 或 B 其中一项。
+
+**方案 A：个人自用（免配邮箱，最快）**
+
+```env
+AUTH_ALLOW_EMAIL=false
+AUTH_ALLOW_ANONYMOUS=true
+```
+
+客户端将生成 `account_id` + `recovery_code`（零邮箱收集）。
+
+**方案 B：多人或公开节点（邮箱验证码 + 密码）**
+
+```env
+AUTH_ALLOW_EMAIL=true
+AUTH_ALLOW_ANONYMOUS=false
+MAIL_PROVIDER=smtp   # 或 resend
+MAIL_FROM=noreply@your-domain.com
+# 可选：填写 INVITE_CODE 限制仅受邀用户注册
+INVITE_CODE=
+```
+
+同时按 `.env.example` 补齐 `SMTP_HOST` / `SMTP_USERNAME` / `SMTP_PASSWORD`（支持阿里云邮件推送 465 SSL、Brevo、AWS SES 等）或 `RESEND_API_KEY`（纯 443 HTTPS，免开邮件端口）。
+
+### 2. 启动容器并体检
+
+```bash
+docker compose up -d --build
+curl -sS http://127.0.0.1:8000/healthz
+```
+
+正常返回示例：
+
+```json
+{"status":"ok","version":"0.1.0","encryption_enabled":true,"retention_days":30,"backfill_retention_days":7}
+```
+
+### 3. 配置 Nginx 反代与 HTTPS（Ubuntu / Debian）
+
+仓库内置了隐私加固模板 [`nginx.conf.example`](nginx.conf.example)（强制 TLS 1.2/1.3、仅记录 `$uri` 剥离全部 query string、IP 掩码与边缘限流）：
+
+```bash
+# 1. 安装 Nginx 与 Certbot
+sudo apt update && sudo apt install -y nginx certbot python3-certbot-nginx
+sudo mkdir -p /var/www/certbot
+
+# 2. 申请首次证书（确保 80 / 443 端口已放行，并替换为你的域名）
+sudo certbot certonly --standalone \
+  --pre-hook "systemctl stop nginx" \
+  --post-hook "systemctl start nginx" \
+  -d api.your-domain.com
+
+# 3. 启用反代配置
+sudo cp nginx.conf.example /etc/nginx/sites-available/vitabridge.conf
+sudo sed -i 's/api\.example\.com/api.your-domain.com/g' /etc/nginx/sites-available/vitabridge.conf
+sudo ln -sf /etc/nginx/sites-available/vitabridge.conf /etc/nginx/sites-enabled/vitabridge.conf
+sudo nginx -t && sudo systemctl reload nginx
+
+# 4. 验证自动续期
+sudo certbot renew --dry-run
+```
+
+> 首次签发生效后，可运行 `sudo certbot certonly --webroot -w /var/www/certbot -d api.your-domain.com --deploy-hook "systemctl reload nginx"` 切换为不停机续期（模板的 80 端口已放行 `/.well-known/acme-challenge/`）。
+
+> [!WARNING]
+> **请妥善保管 `DATA_ENCRYPTION_KEY`**：更换或丢失该密钥会导致服务器上已加密的历史缓存无法解密（返回 `payload_decryption_error`）。手机本地数据不受影响，清空服务端缓存并重新同步即可恢复。
+
+<details>
+<summary><strong>常用环境变量一览（完整注释见 <code>.env.example</code>）</strong></summary>
+
+| 分类 | 变量名 | 默认值 | 说明 |
+| --- | --- | --- | --- |
+| 服务 | `PUBLIC_BASE_URL` | `http://127.0.0.1:8000` | 对外 HTTPS 地址，用于 `/v1/health/guide` 生成示例 |
+| 密钥 | `JWT_SECRET` | — | 生产环境必填，高熵随机串（`≥ 32` 字符） |
+| 加密 | `DATA_ENCRYPTION_KEY` | 空 | 32 字节 AES-256 密钥（64 位 hex 或 base64）；留空则明文存 JSON（读取兼容明密文混存） |
+| 认证 | `AUTH_ALLOW_EMAIL` / `AUTH_ALLOW_ANONYMOUS` | `true` / `false` | 至少开启其一 |
+| 认证 | `INVITE_CODE` | 空 | 可选注册邀请码 |
+| 邮件 | `MAIL_PROVIDER` / `MAIL_FROM` | `console` / — | `smtp` / `resend` / `console`（生产开启邮箱注册时不可用 `console`） |
+| 防滥用 | `EMAIL_CODE_GLOBAL_MAX_PER_DAY` | `500` | 全局每日（UTC）验证码熔断上限，`0` 为关闭；建议略低于发信商日额度 |
+| 防滥用 | `EMAIL_CODE_SUBNET_MAX_PER_HOUR` / `MAX_TOTAL_ACCOUNTS` | `60` / `0` | 单 `/24`（IPv6 `/48`）每小时验证码上限 & 总账号上限（`0` 不限） |
+| 防滥用 | `EMAIL_BLOCKED_DOMAINS` | 空 | 逗号分隔的拦截邮箱域名（如一次性邮箱） |
+| 缓存 | `RETENTION_DAYS` / `BACKFILL_RETENTION_DAYS` | `30` / `7` | 日常同步与历史补推的滚动过期天数（每 `PURGE_INTERVAL_MINUTES=60` 分钟全局清理一次） |
+| 配额 | `MAX_INGEST_BYTES` / `MAX_INGEST_ITEMS` | `1048576` / `500` | 单批入库字节上限（压缩与解压后均受限）与条目上限 |
+| 配额 | `MAX_RECORDS_PER_ACCOUNT` / `MAX_MCP_TOKENS_PER_ACCOUNT` | `50000` / `10` | 单账号未过期记录上限 & 同时生效的只读密钥上限 |
+| MCP | `ALLOW_QUERY_TOKEN` | `false` | 仅在客户端无法发送自定义 Header 时开启 `?token=`（需确保反代不记录 query string） |
+| MCP | `MCP_ALLOWED_HOSTS` | 空 | 逗号分隔的 Host 白名单；非空时启用 MCP SDK DNS rebinding 防护 |
+
+</details>
+
+---
+
+## 连接 App 与 AI 助理
+
+### 1. 在 VitaBridge App 切换自托管节点
+
+打开 App → **「设置 → VitaBridge 云端账号」** → 展开 **「高级：自托管服务器」** → 填入 `https://api.your-domain.com` 并注册登录。登录完成后，App 会自动同步近 30 天摘要，并生成可直接复制的只读 `vb_mcp_*` 密钥与一句话接入指令。
+
+### 2. 远程 MCP 客户端配置（Streamable HTTP）
+
+适用于 Claude Code、Cursor 等支持自定义远程 MCP 与 Bearer 请求头的客户端（服务端采用无状态 JSON 响应，无需长连接 SSE；精确路径 `/mcp` 会内部重写，不触发 `307` 跳转）：
+
+```json
+{
+  "mcpServers": {
+    "vitabridge": {
+      "type": "http",
+      "url": "https://api.your-domain.com/mcp",
+      "headers": {
+        "Authorization": "Bearer vb_mcp_your_read_only_key"
+      }
+    }
+  }
+}
+```
+
+### 3. REST 快速连通性测试
+
+```bash
+# 读取免鉴权接口说明（适合不支持 MCP 的 Agent）
+curl -sS "https://api.your-domain.com/v1/health/guide"
+
+# 测试只读密钥与最近 7 天概况
+curl -sS -H "Authorization: Bearer vb_mcp_your_read_only_key" \
+  "https://api.your-domain.com/v1/health/overview?days=7"
+```
+
+> 响应中的 `meta` 字段包含 `available_from`、`truncated`、`cursor_expired` 与 `hint`；编写查询脚本或 Prompt 时建议先读取这些提示，再判断某个日期是否真的无数据。
+
+---
+
+## MCP 工具与 API 接口
+
+### 只读健康查询（9 个 MCP 工具 ↔ REST 端点）
+
+除 `/v1/health/guide` 免鉴权外，以下接口与 `POST /mcp` 均使用 `Authorization: Bearer vb_mcp_xxx`。支持 `granularity=auto` 的接口会自动降采样：`≤ 90` 天按天、`91–365` 天按周、`> 365` 天按月。
+
+| REST 端点 | 对应 MCP 工具 | 说明与常用参数 |
+| --- | --- | --- |
+| `GET /v1/health/overview` | `get_health_overview` | 步数、距离、热量、活动分钟、静息/平均/最值心率、HRV、血氧、压力、睡眠、体重/体脂与运动次数（`days=7`、`start_date`、`end_date`、`granularity=auto`） |
+| `GET /v1/health/sleep` | `get_sleep_analysis` | 睡眠记录与深/浅/REM/清醒时长、清醒次数、小睡、睡眠心率；传 `include_stages=true` 返回逐晚分期时间轴（`days=14`、`include_naps=true`、`include_stages=false`） |
+| `GET /v1/health/body-composition` | `get_body_composition` | 体脂秤称重趋势：体重、BMI、校准/平滑体脂率、瘦体重、肌肉/水分/骨量、BMR 与区间变化（`days=30`） |
+| `GET /v1/health/workouts` | `get_workouts` | 运动记录：类别、时长、热量、心率与 Z1–Z5 区间、距离/配速、无坐标分段 `km_splits`、力量动作组次（含递减组）、可选手写备注与可选简化轨迹（`days=14`、`category`、`limit=50`） |
+| `GET /v1/health/workouts/{record_key}/series` | `get_workout_series` | 单次运动高频曲线（`t_sec`、`hr`、`pace_sec_per_km`、`altitude_m`、`cadence_spm`），来自日常滚动缓存（`max_points=360`，上限 `3600`） |
+| `GET /v1/health/intraday` | `get_intraday_series` | 单日日内曲线（`metric=hr\|steps\|stress\|spo2`，`resolution=1h\|15m\|5m\|1m`，默认 `15m`；`1m` 返回省略空值的 `[minute_offset, value]` 紧凑对） |
+| `GET /v1/health/vitals` | `get_vitals` | 单指标趋势查询（`metric` 必填，`days=30`，`granularity=auto`） |
+| `GET /v1/health/events` | `get_recent_events` | 实时事件游标流（`scale_weighed`、`morning_wakeup`、`device_synced`、`test_ping`）；省略或游标过期时仅返回近 24 小时，空数组可静默跳过（`cursor`、`since`、`types`、`limit=20`） |
+| `GET /v1/health/devices` | `get_devices_status` | 已配对穿戴/体脂秤最新状态快照（名称、类型、电量、连接态；仅含截断地址哈希，无真实蓝牙 MAC） |
+
+`get_vitals` 支持的 21 个 `metric` 值：`steps`、`distance`、`active_kcal`、`total_kcal`、`resting_kcal`、`active_minutes`、`resting_hr`、`avg_hr`、`min_hr`、`max_hr`、`hrv`、`spo2`、`stress`、`hydration`、`elevation_gained`、`respiratory_rate`、`vo2_max`、`blood_pressure`、`blood_glucose`、`body_temperature`、`skin_temperature`。
+
+<details>
+<summary><strong>查看系统、认证、密钥管理、入库与账号接口（其余 19 个 HTTP 端点）</strong></summary>
+
+| 分类 | 方法与路径 | 鉴权 | 说明 |
+| --- | --- | --- | --- |
+| 系统 | `GET /healthz` | 公开 | 存活检查、加密开关与保留天数 |
+| 系统 | `GET /v1/health/guide` | 公开 | 面向 AI 助理的自描述文档（`?format=markdown\|json`） |
+| 系统 | `GET /v1/auth/capabilities` | 公开 | 当前节点开启的认证方式与是否需要邀请码 |
+| 认证 | `POST /v1/auth/email/send-code` | 公开 | 发送 6 位邮箱验证码（注册或重置密码，10 分钟有效） |
+| 认证 | `POST /v1/auth/email/register` | 公开 | 邮箱 + 验证码 + 密码注册（可选 `INVITE_CODE`），签发初始 `vb_mcp_*` |
+| 认证 | `POST /v1/auth/email/login` | 公开 | 邮箱 + 密码登录 |
+| 认证 | `POST /v1/auth/email/reset-password` | 公开 | 邮箱 + 验证码重置密码 |
+| 认证 | `POST /v1/auth/register` | 公开* | 匿名账号注册（`account_id` + `recovery_code`，需开启 `AUTH_ALLOW_ANONYMOUS`） |
+| 认证 | `POST /v1/auth/login` | 公开* | 匿名账号恢复会话（需开启 `AUTH_ALLOW_ANONYMOUS`） |
+| 认证 | `POST /v1/auth/refresh` | 公开 | 轮换 `refresh_token` 并换取新 `access_token` |
+| 认证 | `POST /v1/auth/logout` | Sync JWT | 吊销 Refresh Token |
+| 密钥 | `GET /v1/mcp/tokens` | Sync JWT | 列出当前账号下生效的只读 `vb_mcp_*` 密钥（仅返回掩码前缀与标签） |
+| 密钥 | `POST /v1/mcp/tokens` | Sync JWT | 新建一把带标签的只读 `vb_mcp_*` 密钥（明文仅返回一次） |
+| 密钥 | `DELETE /v1/mcp/tokens/{token_id}` | Sync JWT | 单独撤销指定只读密钥，不影响其他 Agent |
+| 密钥 | `GET /v1/mcp/credentials` | Sync JWT | 查询密钥摘要、配额与 `available_from` |
+| 密钥 | `POST /v1/mcp/credentials/rotate` | Sync JWT | 一次性撤销全部旧密钥并生成 1 把新密钥 |
+| 入库 | `POST /v1/ingest` | Sync JWT | 原子批量 UPSERT（支持 `gzip`，按 `delivery_id` 幂等，单批 `≤ 500` 条 / `≤ 1 MiB`，单条 `≤ 256 KiB`） |
+| 账号 | `DELETE /v1/account/data` | Sync JWT | 清空云端全部健康记录、事件与设备快照 |
+| 账号 | `DELETE /v1/account` | Sync JWT | 物理删除账号并级联清除所有数据与密钥 |
+
+</details>
+
+---
+
+## 隐私与安全边界
+
+> **本服务不是端到端加密（E2EE）。**
+
+- **传输与静态加密**：生产环境通过 Nginx 强制 HTTPS（TLS 1.2/1.3）；配置 `DATA_ENCRYPTION_KEY` 后，数据库中的健康 `payload_json` 与邮箱字段采用 **AES-256-GCM**（随机 96-bit nonce + AAD 绑定账号与记录类型）加密存储。由于服务端需要在内存中短暂解密以执行范围聚合查询，**静态加密可防 SQLite 文件离线泄露，无法防备已被入侵的在线 VPS 或服务器运维者**——如需零第三方信任，请自托管，或在 App 内改用离线本地 JSONL 导出。
+- **入库过滤与可选字段**：入库时按大小写无关规则递归剔除身份与通信隐私字段（蓝牙 MAC、姓名、电话、邮箱、头像、通知正文、闹钟、表盘文件）以及非结构化原始 GPS / 传感器键（`route`、`coordinates`、`lat`/`lng`、`samples`、`hr_series`、`speed_samples`、`deltas` 等）。仅接受有界的结构化字段：**运动手写备注**与**简化轨迹 `route_points`**（上限 300 点、App 端默认裁掉起终点各 200 米，服务端仅允许出现在顶层运动记录）均为**默认关闭的可选项**；分钟级日内曲线与高频运动曲线仅保存在日常滚动缓存窗口内。
+- **账号与凭据**：密码使用 **Argon2id** 哈希；只读 `vb_mcp_*` 密钥仅存 **SHA-256** 哈希；邮箱不存明文（仅保留用于唯一索引的 HMAC-SHA256 哈希与加密后的掩码展示字段）。
+- **零正文 / Token 日志**：Uvicorn 以 `--no-access-log` 运行，异常处理器仅记录 HTTP 方法、路径与异常类名；`nginx.conf.example` 仅记录 `$uri`（彻底剥离 query string）、掩码 IP（IPv4 `/24`、IPv6 `/48`），不记录 `Authorization` 或 `Cookie`。
+- **防爆与随时可删**：`POST /v1/ingest` 采用流式读体与有界 gzip 解压（防压缩包炸弹），拒绝 `NaN`/`Infinity` 与超深嵌套 JSON；随时可在 App 内一键清空云端缓存或物理注销账号，不影响手机本地记录。
+
+---
+
+## 本地开发
+
+使用 [uv](https://docs.astral.sh/uv/)（Python `>= 3.12`）：
+
+```bash
+uv sync --group dev
+uv run uvicorn app.main:get_app --factory --reload --port 8000
+
+# 运行测试与代码检查
+uv run pytest -q
+uv run ruff check app tests scripts
+```
+
+本地开发默认 `APP_ENV=development`、`MAIL_PROVIDER=console`（验证码会直接打印到控制台），无需配置真实发信服务。
+
+如果修改了路由或 Pydantic 请求/响应模型，请同步刷新 OpenAPI 快照（CI 会通过 `export_openapi.py --check` 与 `oasdiff` 校验 `/v1/` 兼容性）：
+
+```bash
+uv run python scripts/export_openapi.py
+```
+
+---
+
+## 参与贡献
+
+欢迎通过 Issue 或 PR 参与改进：
+
+- **欢迎的方向**：自托管部署文档与反代模板、发信适配器、MCP 客户端兼容性修复与测试用例。
+- **先聊再动手**：较大改动或新接口建议先开 Issue 讨论；`/v1/` 接口保持向后兼容（仅新增带默认值的可选字段或新只读端点）。
+- **提交前自检**：核心代码在 `app/`，测试在 `tests/`，提交前跑通 `uv run pytest -q` 与 `uv run ruff check app tests scripts`（涉及接口变更时同步 `contracts/openapi.v1.json`）。
+
+---
+
+## 相关项目
+
+- **[VitaBridge](https://github.com/Loo1015/VitaBridge)** — Android 穿戴与体脂秤伴侣 App（基于 Gadgetbridge，AGPLv3）
