@@ -65,6 +65,9 @@ def create_app(settings: Settings | None = None, *, mailer: Mailer | None = None
         email_ip_limiter=SlidingWindowRateLimiter(
             cfg.email_code_ip_max_per_hour, window_seconds=3600.0
         ),
+        email_subnet_limiter=SlidingWindowRateLimiter(
+            cfg.email_code_subnet_max_per_hour, window_seconds=3600.0
+        ),
     )
 
     mcp_server = build_mcp_server(runtime)

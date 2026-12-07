@@ -25,6 +25,8 @@ from app.auth.security import (
     hash_otp_code,
     hash_password,
     hash_recovery_code,
+    ip_subnet_key,
+    is_email_domain_blocked,
     mask_email,
     normalize_and_validate_email,
     now_ms,
@@ -37,6 +39,7 @@ from app.db.models import (
     Account,
     Delivery,
     DeviceSnapshot,
+    EmailDailyQuota,
     EmailVerificationCode,
     HealthEvent,
     HealthRecord,
@@ -363,6 +366,75 @@ def _require_password_policy(runtime: AppRuntime, password: str) -> None:
         )
 
 
+def _require_allowed_email_domain(runtime: AppRuntime, normalized_email: str) -> None:
+    blocked = runtime.settings.parsed_blocked_email_domains()
+    if is_email_domain_blocked(normalized_email, blocked):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail={
+                "code": "email_domain_blocked",
+                "detail": "Registration with this email domain is not allowed on this server.",
+            },
+        )
+
+
+async def _require_account_capacity(session: AsyncSession, runtime: AppRuntime) -> None:
+    cap = runtime.settings.max_total_accounts
+    if cap <= 0:
+        return
+    total = int((await session.scalar(select(func.count(Account.id)))) or 0)
+    if total >= cap:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail={
+                "code": "registration_capacity_reached",
+                "detail": "This server has reached its temporary account capacity. Please try later or self-host.",
+            },
+        )
+
+
+async def _reserve_daily_email_slot(session: AsyncSession, limit: int, ts: int) -> str | None:
+    """Atomically reserves one UTC-day outbound OTP slot without holding a write lock over SMTP."""
+    if limit <= 0:
+        return None
+    day_utc = datetime.fromtimestamp(ts / 1000.0, tz=UTC).strftime("%Y-%m-%d")
+    exists = await session.scalar(
+        select(EmailDailyQuota.day_utc).where(EmailDailyQuota.day_utc == day_utc)
+    )
+    if exists is None:
+        try:
+            session.add(EmailDailyQuota(day_utc=day_utc, sent_count=0, updated_at=ts))
+            await session.commit()
+        except IntegrityError:
+            await session.rollback()
+    res = await session.execute(
+        update(EmailDailyQuota)
+        .where(EmailDailyQuota.day_utc == day_utc, EmailDailyQuota.sent_count < limit)
+        .values(sent_count=EmailDailyQuota.sent_count + 1, updated_at=ts)
+    )
+    await session.commit()
+    if int(res.rowcount or 0) == 0:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail={
+                "code": "mail_daily_quota_reached",
+                "detail": "Daily verification email limit reached; please try again tomorrow (UTC).",
+            },
+        )
+    return day_utc
+
+
+async def _refund_daily_email_slot(session: AsyncSession, day_utc: str | None, ts: int) -> None:
+    if not day_utc:
+        return
+    await session.execute(
+        update(EmailDailyQuota)
+        .where(EmailDailyQuota.day_utc == day_utc, EmailDailyQuota.sent_count > 0)
+        .values(sent_count=EmailDailyQuota.sent_count - 1, updated_at=ts)
+    )
+    await session.commit()
+
+
 def _decode_masked_email(runtime: AppRuntime, account: Account) -> str | None:
     if not account.email_encrypted:
         return None
@@ -476,9 +548,13 @@ async def send_email_verification_code(
     cfg = runtime.settings
     if body.purpose == "register":
         _require_valid_invite(runtime, body.invite_code)
+        _require_allowed_email_domain(runtime, body.email)
+        await _require_account_capacity(session, runtime)
 
     ip = client_ip(request, cfg)
-    if not runtime.email_ip_limiter.allow(ip):
+    if not runtime.email_ip_limiter.allow(ip) or not runtime.email_subnet_limiter.allow(
+        ip_subnet_key(ip)
+    ):
         raise HTTPException(
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,
             detail={
@@ -554,7 +630,30 @@ async def send_email_verification_code(
         explicit_secret=cfg.email_hash_secret,
     )
 
-    # Invalidate older active codes for this (email, purpose) once a new code is issued.
+    reserved_day = await _reserve_daily_email_slot(
+        session=session,
+        limit=cfg.email_code_global_max_per_day,
+        ts=ts,
+    )
+    try:
+        await runtime.mailer.send_verification_code(
+            to_email=body.email,
+            code=code,
+            purpose=body.purpose,
+            ttl_minutes=cfg.email_code_ttl_minutes,
+            locale=body.locale,
+        )
+    except MailDeliveryError as exc:
+        await _refund_daily_email_slot(session=session, day_utc=reserved_day, ts=now_ms())
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail={
+                "code": "mail_delivery_failed",
+                "detail": "Failed to send verification email. Please check server mail configuration or retry later.",
+            },
+        ) from exc
+
+    # Invalidate older active codes for this (email, purpose) once the new email is dispatched.
     await session.execute(
         update(EmailVerificationCode)
         .where(
@@ -575,24 +674,6 @@ async def send_email_verification_code(
             created_at=ts,
         )
     )
-    try:
-        await runtime.mailer.send_verification_code(
-            to_email=body.email,
-            code=code,
-            purpose=body.purpose,
-            ttl_minutes=cfg.email_code_ttl_minutes,
-            locale=body.locale,
-        )
-    except MailDeliveryError as exc:
-        await session.rollback()
-        raise HTTPException(
-            status_code=status.HTTP_502_BAD_GATEWAY,
-            detail={
-                "code": "mail_delivery_failed",
-                "detail": "Failed to send verification email. Please check server mail configuration or retry later.",
-            },
-        ) from exc
-
     await session.commit()
     return SendEmailCodeResponse(
         status="ok",
@@ -615,7 +696,9 @@ async def register_with_email(
 ) -> EmailRegisterResponse:
     _require_email_auth_enabled(runtime)
     _require_valid_invite(runtime, body.invite_code)
+    _require_allowed_email_domain(runtime, body.email)
     _require_password_policy(runtime, body.password)
+    await _require_account_capacity(session, runtime)
 
     cfg = runtime.settings
     ts = now_ms()
@@ -830,6 +913,7 @@ async def register_anonymous_account(
 ) -> RegisterResponse:
     _require_anonymous_auth_enabled(runtime)
     _require_valid_invite(runtime, body.invite_code)
+    await _require_account_capacity(session, runtime)
 
     ts = now_ms()
     account_id = generate_account_id()

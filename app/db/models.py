@@ -59,6 +59,20 @@ class EmailVerificationCode(Base):
     )
 
 
+class EmailDailyQuota(Base):
+    """Zero-PII UTC daily counter for global outbound OTP circuit breaking.
+
+    Stored separately from `email_verification_codes` so periodic 10-minute OTP TTL purging
+    or account deletion cannot reset the daily quota.
+    """
+
+    __tablename__ = "email_daily_quota"
+
+    day_utc: Mapped[str] = mapped_column(String(16), primary_key=True)  # YYYY-MM-DD
+    sent_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    updated_at: Mapped[int] = mapped_column(BigInteger, nullable=False)
+
+
 class RefreshToken(Base):
     __tablename__ = "refresh_tokens"
 

@@ -31,6 +31,7 @@ class AppRuntime:
     auth_limiter: SlidingWindowRateLimiter
     mailer: Mailer
     email_ip_limiter: SlidingWindowRateLimiter
+    email_subnet_limiter: SlidingWindowRateLimiter
 
 
 def get_runtime(request: Request) -> AppRuntime:
@@ -44,14 +45,18 @@ async def get_db_session(runtime: AppRuntime = Depends(get_runtime)):
 
 def client_ip(request: Request, settings: Settings) -> str:
     if settings.trust_proxy_headers:
-        forwarded = request.headers.get("x-forwarded-for")
-        if forwarded:
-            first = forwarded.split(",", 1)[0].strip()
-            if first:
-                return first
+        # Prefer X-Real-IP, which single-hop reverse proxies (Nginx/Caddy) overwrite
+        # unconditionally with the TCP peer address ($remote_addr), preventing spoofing.
         real_ip = request.headers.get("x-real-ip")
         if real_ip and real_ip.strip():
             return real_ip.strip()
+        forwarded = request.headers.get("x-forwarded-for")
+        if forwarded:
+            # Take the rightmost hop appended by our trusted reverse proxy (never leftmost,
+            # which an attacker can forge to bypass per-IP rate limits).
+            last = forwarded.rsplit(",", 1)[-1].strip()
+            if last:
+                return last
     return request.client.host if request.client else "unknown"
 
 

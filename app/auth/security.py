@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import ipaddress
 import re
 import secrets
 import time
@@ -54,6 +55,28 @@ def mask_email(email: str) -> str:
     else:
         masked_local = f"{local[0]}***{local[-1]}"
     return f"{masked_local}@{domain}"
+
+
+def is_email_domain_blocked(normalized_email: str, blocked_domains: frozenset[str]) -> bool:
+    if not blocked_domains or "@" not in normalized_email:
+        return False
+    domain = normalized_email.rsplit("@", 1)[1].strip().lower()
+    return any(domain == blocked or domain.endswith(f".{blocked}") for blocked in blocked_domains)
+
+
+def ip_subnet_key(raw_ip: str) -> str:
+    """Groups client IPs into /24 (IPv4) or /48 (IPv6) buckets for subnet rate limiting."""
+    cleaned = (raw_ip or "").strip()
+    if not cleaned:
+        return "unknown"
+    try:
+        addr = ipaddress.ip_address(cleaned)
+    except ValueError:
+        return cleaned
+    if isinstance(addr, ipaddress.IPv6Address) and addr.ipv4_mapped is not None:
+        addr = addr.ipv4_mapped
+    prefix = 24 if isinstance(addr, ipaddress.IPv4Address) else 48
+    return str(ipaddress.ip_network(f"{addr}/{prefix}", strict=False))
 
 
 def derive_email_hmac_key(jwt_secret: str, explicit_secret: str = "") -> bytes:
@@ -213,6 +236,8 @@ class SlidingWindowRateLimiter:
         self._buckets: dict[str, deque[float]] = defaultdict(deque)
 
     def allow(self, key: str, now_mono: float | None = None) -> bool:
+        if self._max <= 0:
+            return True
         now = time.monotonic() if now_mono is None else now_mono
         cutoff = now - self._window
         bucket = self._buckets[key]

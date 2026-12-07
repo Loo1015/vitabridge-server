@@ -17,6 +17,11 @@ map $remote_addr $vb_masked_ip {
     default                                                    0.0.0.0;
 }
 
+# Edge-layer rate limit zones (drop auth/OTP floods before hitting FastAPI/Argon2id/SMTP).
+limit_req_zone $binary_remote_addr zone=vb_auth_ip:10m rate=10r/m;
+limit_req_zone $binary_remote_addr zone=vb_send_code_ip:10m rate=3r/m;
+limit_req_zone $vb_masked_ip       zone=vb_send_code_net:10m rate=10r/m;
+
 log_format vitabridge_sanitized escape=json
     '{"ts":"$time_iso8601",'
     '"ip":"$vb_masked_ip",'
@@ -89,6 +94,39 @@ server {
     add_header Referrer-Policy "no-referrer" always;
     add_header X-Robots-Tag "noindex, nofollow" always;
 
+    limit_req_status 429;
+
+    location = /v1/auth/email/send-code {
+        limit_req zone=vb_send_code_ip burst=3 nodelay;
+        limit_req zone=vb_send_code_net burst=10 nodelay;
+        proxy_pass http://127.0.0.1:8000;
+        proxy_http_version 1.1;
+        proxy_set_header Connection "";
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_buffering off;
+        proxy_connect_timeout 5s;
+        proxy_send_timeout 30s;
+        proxy_read_timeout 30s;
+    }
+
+    location ^~ /v1/auth/ {
+        limit_req zone=vb_auth_ip burst=10 nodelay;
+        proxy_pass http://127.0.0.1:8000;
+        proxy_http_version 1.1;
+        proxy_set_header Connection "";
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_buffering off;
+        proxy_connect_timeout 5s;
+        proxy_send_timeout 30s;
+        proxy_read_timeout 30s;
+    }
+
     location / {
         # No trailing slash so exact path + query string pass through unchanged to uvicorn.
         proxy_pass http://127.0.0.1:8000;
@@ -96,7 +134,8 @@ server {
         proxy_set_header Connection "";
         proxy_set_header Host $host;
         proxy_set_header X-Real-IP $remote_addr;
-        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        # Single-hop reverse proxy: overwrite (do not trust client-supplied X-Forwarded-For).
+        proxy_set_header X-Forwarded-For $remote_addr;
         proxy_set_header X-Forwarded-Proto $scheme;
 
         # Disable response buffering for clean Streamable HTTP MCP delivery.

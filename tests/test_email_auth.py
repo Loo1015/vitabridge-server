@@ -10,10 +10,17 @@ from httpx import ASGITransport, AsyncClient
 from sqlalchemy import func, select, update
 
 from app.auth.mailer import ConsoleMailer, MailDeliveryError, ResendMailer, SmtpMailer
-from app.auth.security import mask_email, normalize_and_validate_email, now_ms
+from app.auth.security import (
+    ip_subnet_key,
+    is_email_domain_blocked,
+    mask_email,
+    normalize_and_validate_email,
+    now_ms,
+)
 from app.config import Settings
-from app.db.models import EmailVerificationCode
+from app.db.models import EmailDailyQuota, EmailVerificationCode
 from app.main import create_app
+from app.state import client_ip
 from app.tasks.retention import purge_all_expired
 
 
@@ -459,3 +466,140 @@ async def test_smtp_and_resend_mailers_dispatch_clean_messages() -> None:
             ttl_minutes=10,
             locale="en",
         )
+
+
+def test_proxy_client_ip_ignores_spoofed_leftmost_xff_and_subnet_grouping() -> None:
+    cfg = Settings(trust_proxy_headers=True)
+
+    req_with_real = MagicMock()
+    req_with_real.headers = {
+        "x-forwarded-for": "1.2.3.4, 198.51.100.77",
+        "x-real-ip": "198.51.100.77",
+    }
+    req_with_real.client = MagicMock(host="127.0.0.1")
+    assert client_ip(req_with_real, cfg) == "198.51.100.77"
+
+    req_xff_only = MagicMock()
+    req_xff_only.headers = {"x-forwarded-for": "9.9.9.9, 10.0.0.1, 203.0.113.55"}
+    req_xff_only.client = MagicMock(host="127.0.0.1")
+    assert client_ip(req_xff_only, cfg) == "203.0.113.55"
+
+    assert ip_subnet_key("203.0.113.1") == "203.0.113.0/24"
+    assert ip_subnet_key("203.0.113.254") == "203.0.113.0/24"
+    assert ip_subnet_key("::ffff:203.0.113.42") == "203.0.113.0/24"
+    assert ip_subnet_key("2001:db8:abcd:1234::1") == "2001:db8:abcd::/48"
+    assert is_email_domain_blocked("a@mailinator.com", frozenset({"mailinator.com"})) is True
+    assert is_email_domain_blocked("a@sub.mailinator.com", frozenset({"mailinator.com"})) is True
+    assert is_email_domain_blocked("a@notmailinator.com", frozenset({"mailinator.com"})) is False
+
+
+async def test_open_registration_protections_subnet_daily_quota_capacity_and_domain(
+    tmp_path: Path,
+) -> None:
+    class FlakyMailer(ConsoleMailer):
+        def __init__(self) -> None:
+            super().__init__(log_code=False)
+            self.fail_next = False
+
+        async def send_verification_code(self, **kwargs) -> None:
+            if self.fail_next:
+                self.fail_next = False
+                raise MailDeliveryError("transient smtp error")
+            await super().send_verification_code(**kwargs)
+
+    mailer = FlakyMailer()
+    settings = _email_settings(
+        tmp_path,
+        email_code_ip_max_per_hour=10,
+        email_code_subnet_max_per_hour=2,
+        email_code_global_max_per_day=2,
+        email_blocked_domains="tempmail.test, throwaway.example",
+        max_total_accounts=1,
+    )
+    app = create_app(settings, mailer=mailer)
+
+    async with app.router.lifespan_context(app):
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            # 1) Blocked domain rejected before quota/SMTP.
+            r_blk = await client.post(
+                "/v1/auth/email/send-code",
+                json={"email": "bot@sub.tempmail.test", "purpose": "register"},
+                headers={"X-Real-IP": "198.51.100.1"},
+            )
+            assert r_blk.status_code == 403
+            assert r_blk.json()["code"] == "email_domain_blocked"
+            assert len(mailer.sent) == 0
+
+            # 2) Transient SMTP failure refunds daily quota slot.
+            mailer.fail_next = True
+            r_fail = await client.post(
+                "/v1/auth/email/send-code",
+                json={"email": "u1@example.org", "purpose": "register"},
+                headers={"X-Real-IP": "198.51.100.10"},
+            )
+            assert r_fail.status_code == 502
+            async with app.state.runtime.db.session_factory() as s:
+                used = await s.scalar(select(func.sum(EmailDailyQuota.sent_count)))
+                assert int(used or 0) == 0
+
+            # 3) Subnet limiter blocks 3rd send from rotating IPs inside same /24.
+            r1 = await client.post(
+                "/v1/auth/email/send-code",
+                json={"email": "u1@example.org", "purpose": "register"},
+                headers={"X-Real-IP": "198.51.100.11"},
+            )
+            assert r1.status_code == 200
+            r_sub = await client.post(
+                "/v1/auth/email/send-code",
+                json={"email": "u2@example.org", "purpose": "register"},
+                headers={"X-Real-IP": "198.51.100.12"},
+            )
+            assert r_sub.status_code == 429
+            assert r_sub.json()["code"] == "rate_limited"
+
+            # 4) Global daily quota survives OTP TTL purge and caps at 2 across fresh subnets.
+            r2 = await client.post(
+                "/v1/auth/email/send-code",
+                json={"email": "u2@example.org", "purpose": "register"},
+                headers={"X-Real-IP": "203.0.113.1"},
+            )
+            assert r2.status_code == 200
+
+            await purge_all_expired(app.state.runtime.db, cutoff_ms=now_ms() + 3_600_000)
+            r_cap_mail = await client.post(
+                "/v1/auth/email/send-code",
+                json={"email": "u3@example.org", "purpose": "register"},
+                headers={"X-Real-IP": "192.0.2.1"},
+            )
+            assert r_cap_mail.status_code == 429
+            assert r_cap_mail.json()["code"] == "mail_daily_quota_reached"
+
+            # 5) Raise daily cap temporarily to test MAX_TOTAL_ACCOUNTS=1 blocking both register & send-code.
+            app.state.runtime.settings.email_code_global_max_per_day = 10
+            r_ok = await client.post(
+                "/v1/auth/email/send-code",
+                json={"email": "u4@example.org", "purpose": "register"},
+                headers={"X-Real-IP": "192.0.2.2"},
+            )
+            assert r_ok.status_code == 200
+            otp_u4 = mailer.sent[-1].code
+            r_reg = await client.post(
+                "/v1/auth/email/register",
+                json={
+                    "email": "u4@example.org",
+                    "code": otp_u4,
+                    "password": "strong-password-123",
+                },
+                headers={"X-Real-IP": "192.0.2.2"},
+            )
+            assert r_reg.status_code == 201
+
+            sent_before = len(mailer.sent)
+            r_full = await client.post(
+                "/v1/auth/email/send-code",
+                json={"email": "u5@example.org", "purpose": "register"},
+                headers={"X-Real-IP": "192.0.2.3"},
+            )
+            assert r_full.status_code == 503
+            assert r_full.json()["code"] == "registration_capacity_reached"
+            assert len(mailer.sent) == sent_before

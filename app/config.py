@@ -36,6 +36,14 @@ class Settings(BaseSettings):
     email_code_max_attempts: int = Field(default=5, ge=1, le=20)
     email_code_max_per_hour: int = Field(default=10, ge=1, le=200)
     email_code_ip_max_per_hour: int = Field(default=30, ge=1, le=1000)
+    # Per-/24 (IPv4) or /48 (IPv6) hourly OTP cap (0 disables). Defends against same-subnet rotation.
+    email_code_subnet_max_per_hour: int = Field(default=60, ge=0, le=5000)
+    # Persistent UTC daily global OTP circuit breaker across all users/IPs (0 disables).
+    email_code_global_max_per_day: int = Field(default=500, ge=0, le=100_000)
+    # Optional comma-separated blocked email domains for registration (e.g. throwaway domains).
+    email_blocked_domains: str = ""
+    # Optional global account capacity cap for single-node beta deployments (0 = unlimited).
+    max_total_accounts: int = Field(default=0, ge=0, le=1_000_000)
     # Optional dedicated HMAC key for account email_hash lookup index; defaults to JWT_SECRET derivation.
     email_hash_secret: str = ""
 
@@ -136,6 +144,15 @@ class Settings(BaseSettings):
         if not self.mcp_allowed_hosts.strip():
             return []
         return [item.strip() for item in self.mcp_allowed_hosts.split(",") if item.strip()]
+
+    def parsed_blocked_email_domains(self) -> frozenset[str]:
+        if not self.email_blocked_domains.strip():
+            return frozenset()
+        return frozenset(
+            item.strip().lower().lstrip(".")
+            for item in self.email_blocked_domains.split(",")
+            if item.strip().lstrip(".")
+        )
 
 
 @lru_cache(maxsize=1)
