@@ -719,4 +719,173 @@ async def test_sleep_stages_intraday_and_workout_series_endpoints_and_mcp(tmp_pa
             ).json()["found"] is False
 
 
+async def test_batch2_review_regressions_vitals_case_nan_depth_dst_and_bool(tmp_path: Path):
+    from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+    from app.mcp_server.queries import DAILY_VITAL_FIELDS, _format_minute_label, _parse_day_start
+
+    app = create_app(_settings(tmp_path))
+    async with app.router.lifespan_context(app):
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            reg = (await client.post("/v1/auth/register", json={"timezone": "Asia/Shanghai"})).json()
+            write_hdr = {"Authorization": f"Bearer {reg['access_token']}"}
+            read_hdr = {"Authorization": f"Bearer {reg['mcp_token']}"}
+
+            # Seed daily_summary + vital_point on 2026-12-06, plus daily_summary only on 2026-12-05.
+            res = await client.post(
+                "/v1/ingest",
+                headers=write_hdr,
+                json={
+                    "delivery_id": "b2-reg-1",
+                    "mode": "live",
+                    "records": [
+                        {
+                            "record_type": "daily_summary",
+                            "record_key": "2026-12-05",
+                            "local_date": "2026-12-05",
+                            "recorded_at": "2026-12-05T23:59:00+08:00",
+                            "payload": {"steps": 7500, "respiratory_rate_bpm": 15.0, "vo2_max": 45.0},
+                        },
+                        {
+                            "record_type": "daily_summary",
+                            "record_key": "2026-12-06",
+                            "local_date": "2026-12-06",
+                            "recorded_at": "2026-12-06T23:59:00+08:00",
+                            "payload": {"steps": 9000, "respiratory_rate_bpm": 19.0, "vo2_max": 49.0},
+                        },
+                        {
+                            "record_type": "vital_point",
+                            "record_key": "local:vital:rr:1",
+                            "local_date": "2026-12-06",
+                            "recorded_at": "2026-12-06T03:00:00+08:00",
+                            "payload": {"vital_type": "respiratory_rate", "value": 14.0},
+                        },
+                        {
+                            "record_type": "vital_point",
+                            "record_key": "local:vital:rr:2",
+                            "local_date": "2026-12-06",
+                            "recorded_at": "2026-12-06T05:00:00+08:00",
+                            "payload": {"vital_type": "respiratory_rate", "value": 16.0},
+                        },
+                        # Mismatched metric inside preferred_key must NOT be returned for metric=hr.
+                        {
+                            "record_type": "intraday_series",
+                            "record_key": "local:intraday:2026-12-06:hr",
+                            "local_date": "2026-12-06",
+                            "recorded_at": "2026-12-06T23:59:00+08:00",
+                            "payload": {"metric": "steps", "values": [10, 20]},
+                        },
+                        # Boolean sample_interval_sec must NOT pass through as `true`.
+                        {
+                            "record_type": "workout_series",
+                            "record_key": "local:summary:bool",
+                            "local_date": "2026-12-06",
+                            "recorded_at": "2026-12-06T18:00:00+08:00",
+                            "payload": {
+                                "workout_record_key": "local:summary:bool",
+                                "sample_interval_sec": True,
+                                "t_sec": [0, 5, 10],
+                                "hr": [110, 120, 130],
+                            },
+                        },
+                    ],
+                },
+            )
+            assert res.status_code == 200
+
+            # P0-1: every single DAILY_VITAL_FIELDS key must return 200 (never KeyError 500).
+            for metric in DAILY_VITAL_FIELDS:
+                vr = await client.get(
+                    f"/v1/health/vitals?metric={metric}&start_date=2026-12-05&end_date=2026-12-06",
+                    headers=read_hdr,
+                )
+                assert vr.status_code == 200, f"metric={metric} returned {vr.status_code}"
+
+            # P1-7: respiratory_rate prefers vital_point on 12-06 (avg 15.0, 2 samples, ignoring daily 19.0)
+            # and falls back to daily_summary on 12-05 (15.0, 1 sample).
+            rr = (
+                await client.get(
+                    "/v1/health/vitals?metric=respiratory_rate&start_date=2026-12-05&end_date=2026-12-06",
+                    headers=read_hdr,
+                )
+            ).json()
+            by_day = {s["period"]: s for s in rr["series"]}
+            assert by_day["2026-12-05"] == {"period": "2026-12-05", "value": 15.0, "samples": 1}
+            assert by_day["2026-12-06"] == {"period": "2026-12-06", "value": 15.0, "samples": 2}
+
+            # P2-8: preferred_key metric mismatch returns found=False; bool sample_interval_sec normalized.
+            bad_hr = (
+                await client.get("/v1/health/intraday?date=2026-12-06&metric=hr", headers=read_hdr)
+            ).json()
+            assert bad_hr["found"] is False
+
+            ws_bool = (
+                await client.get("/v1/health/workouts/local:summary:bool/series", headers=read_hdr)
+            ).json()
+            assert ws_bool["sample_interval_sec"] == 5
+            assert type(ws_bool["sample_interval_sec"]) is int
+
+            # P1-2: mixed-case reserved fields rejected with 422.
+            for rtype, rkey, payload in (
+                ("exercise_session", "ex-case", {"Route_Points": [[999.0, -999.0]]}),
+                ("sleep_session", "slp-case", {"Stages": [{"stage": "deep"}]}),
+                ("workout_series", "ws-case", {"t_sec": [0], "HR": ["bad"]}),
+                ("exercise_session", "ex-splits", {"km_splits": [{"km": i} for i in range(251)]}),
+            ):
+                bad = await client.post(
+                    "/v1/ingest",
+                    headers=write_hdr,
+                    json={
+                        "delivery_id": f"case-{rkey}",
+                        "mode": "live",
+                        "records": [
+                            {
+                                "record_type": rtype,
+                                "record_key": rkey,
+                                "local_date": "2026-12-06",
+                                "recorded_at": "2026-12-06T10:00:00+08:00",
+                                "payload": payload,
+                            }
+                        ],
+                    },
+                )
+                assert bad.status_code == 422, f"{rkey} expected 422 got {bad.status_code}"
+
+            # P1-3: non-finite NaN/Infinity rejected with 400; deeply nested JSON rejected with 400 (never 500).
+            nan_res = await client.post(
+                "/v1/ingest",
+                headers={**write_hdr, "Content-Type": "application/json"},
+                content=b'{"delivery_id":"nan-1","records":[{"record_type":"daily_summary","record_key":"2026-12-06","local_date":"2026-12-06","recorded_at":"2026-12-06T10:00:00+08:00","payload":{"steps":NaN}}]}',
+            )
+            assert nan_res.status_code == 400
+
+            deep_payload = b'{"a":' * 10_000 + b"1" + b"}" * 10_000
+            deep_body = (
+                b'{"delivery_id":"deep-1","records":[{"record_type":"daily_summary",'
+                b'"record_key":"2026-12-06","local_date":"2026-12-06",'
+                b'"recorded_at":"2026-12-06T10:00:00+08:00","payload":'
+                + deep_payload
+                + b"}]}"
+            )
+            deep_res = await client.post(
+                "/v1/ingest",
+                headers={**write_hdr, "Content-Type": "application/json"},
+                content=deep_body,
+            )
+            assert deep_res.status_code in (400, 422)
+
+    # P1-4: DST-aware minute labels when IANA tzdata is present.
+    try:
+        ZoneInfo("America/New_York")
+    except ZoneInfoNotFoundError:
+        pass
+    else:
+        spring_dt, ny_tz = _parse_day_start("2026-03-08T00:00:00-05:00", "America/New_York")
+        assert _format_minute_label(120, spring_dt, ny_tz) == "03:00"
+        fall_dt, ny_tz = _parse_day_start("2026-11-01T00:00:00-04:00", "America/New_York")
+        assert _format_minute_label(1440, fall_dt, ny_tz) == "23:00"
+        assert _format_minute_label(1485, fall_dt, ny_tz) == "23:45"
+
+
+
 

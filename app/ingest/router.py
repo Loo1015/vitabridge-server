@@ -88,9 +88,12 @@ async def ingest_batch(
             detail={"code": "unsupported_encoding", "detail": "Only gzip or identity supported."},
         )
 
+    def _reject_non_finite(token: str) -> None:
+        raise ValueError(f"Non-finite JSON constant not allowed: {token}")
+
     try:
-        parsed_json = json.loads(raw.decode("utf-8"))
-    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        parsed_json = json.loads(raw.decode("utf-8"), parse_constant=_reject_non_finite)
+    except (UnicodeDecodeError, json.JSONDecodeError, ValueError, RecursionError) as exc:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail={"code": "invalid_json", "detail": "Malformed UTF-8 JSON body."},

@@ -107,6 +107,15 @@ _LIST_LIMIT_BY_FIELD: dict[tuple[str, str], int] = {
     ("workout_series", "cadence_spm"): MAX_WORKOUT_SERIES_POINTS,
 }
 
+_RESERVED_LOWER_KEYS_BY_TYPE: dict[str, frozenset[str]] = {
+    "sleep_session": frozenset({"stages"}),
+    "exercise_session": frozenset({"route_points", "km_splits"}),
+    "intraday_series": frozenset({"metric", "values", "offset_min", "interval_sec", "day_start"}),
+    "workout_series": frozenset(
+        {"t_sec", "sample_interval_sec", "workout_record_key", *WORKOUT_SERIES_CHANNELS}
+    ),
+}
+
 LOCAL_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
 
@@ -152,7 +161,7 @@ def sanitize_payload(
                 v,
                 depth=depth + 1,
                 record_type=record_type,
-                field_name=lower if depth == 0 else None,
+                field_name=key_str if depth == 0 else None,
             )
         return cleaned
     if isinstance(value, list):
@@ -269,11 +278,27 @@ class IngestRecordItem(BaseModel):
 
     @model_validator(mode="after")
     def validate_typed_payload(self) -> IngestRecordItem:
-        encoded_size = len(
-            json.dumps(self.payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
-        )
+        try:
+            encoded_size = len(
+                json.dumps(
+                    self.payload,
+                    ensure_ascii=False,
+                    separators=(",", ":"),
+                    allow_nan=False,
+                ).encode("utf-8")
+            )
+        except (ValueError, TypeError, RecursionError) as exc:
+            raise ValueError("record payload must contain only finite, bounded-depth JSON values") from exc
         if encoded_size > MAX_RECORD_PAYLOAD_BYTES:
             raise ValueError(f"record payload exceeds {MAX_RECORD_PAYLOAD_BYTES} bytes")
+        reserved = _RESERVED_LOWER_KEYS_BY_TYPE.get(self.record_type)
+        if reserved:
+            for k in self.payload.keys():
+                key_str = str(k)
+                if key_str.lower() in reserved and key_str != key_str.lower():
+                    raise ValueError(
+                        f"{self.record_type} reserved field '{key_str.lower()}' must be lowercase"
+                    )
         if self.record_type == "sleep_session":
             stages = self.payload.get("stages")
             if stages is not None:
@@ -284,6 +309,12 @@ class IngestRecordItem(BaseModel):
         elif self.record_type == "exercise_session":
             if "route_points" in self.payload and self.payload["route_points"] is not None:
                 _validate_exercise_route_points(self.payload["route_points"])
+            km_splits = self.payload.get("km_splits")
+            if km_splits is not None:
+                if not isinstance(km_splits, list):
+                    raise ValueError("exercise_session.km_splits must be a list")
+                if len(km_splits) > MAX_KM_SPLITS:
+                    raise ValueError(f"exercise_session.km_splits exceeds {MAX_KM_SPLITS} entries")
         elif self.record_type == "intraday_series":
             _validate_intraday_payload(self.payload)
         elif self.record_type == "workout_series":

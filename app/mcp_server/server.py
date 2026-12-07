@@ -27,7 +27,7 @@ def _require_context_principal() -> ReadPrincipal:
 
 
 def _to_json_text(data: dict[str, Any]) -> str:
-    return json.dumps(data, ensure_ascii=False, separators=(",", ":"))
+    return json.dumps(data, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
 
 
 def build_mcp_server(runtime: AppRuntime) -> MCPServer:

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import math
 from collections import defaultdict
 from datetime import UTC, date, datetime, timedelta
 from typing import Any, Literal
@@ -77,11 +78,19 @@ POINT_VITAL_TYPES: frozenset[str] = frozenset(
 )
 
 
+_POINT_ONLY_VITAL_FIELDS: dict[str, tuple[str, str]] = {
+    "blood_glucose": ("level_mmol_l", "mmol/L"),
+    "body_temperature": ("temperature_celsius", "C"),
+    "skin_temperature": ("baseline_celsius", "C"),
+}
+
+
 def _num(val: Any) -> float | None:
     if isinstance(val, bool) or val is None:
         return None
     if isinstance(val, (int, float)):
-        return float(val)
+        fval = float(val)
+        return fval if math.isfinite(fval) else None
     return None
 
 
@@ -497,7 +506,7 @@ async def get_sleep_analysis(
         if resolved_gran == "day":
             item = {"record_key": row.record_key, "local_date": row.local_date, **p}
             if not include_stages:
-                item.pop("stages", None)
+                item = {k: v for k, v in item.items() if k.lower() != "stages"}
             sessions_out.append(item)
         else:
             bk = bucket_key_for_date(row.local_date, resolved_gran)
@@ -900,29 +909,33 @@ async def get_vitals(
             "series": series,
         }
 
-    field_name, unit = DAILY_VITAL_FIELDS.get(
-        key,
-        {
-            "blood_glucose": ("level_mmol_l", "mmol/L"),
-            "body_temperature": ("temperature_celsius", "C"),
-            "skin_temperature": ("baseline_celsius", "C"),
-        }[key],
+    field_name, unit = (
+        DAILY_VITAL_FIELDS[key] if key in DAILY_VITAL_FIELDS else _POINT_ONLY_VITAL_FIELDS[key]
     )
-    bucket_vals: dict[str, list[float]] = defaultdict(list)
-    all_vals: list[float] = []
+    point_vals_by_date: dict[str, list[float]] = defaultdict(list)
+    daily_vals_by_date: dict[str, list[float]] = defaultdict(list)
     for row, p in rows:
-        val: float | None = None
         if row.record_type == "daily_summary" and key in DAILY_VITAL_FIELDS:
             val = _num(p.get(field_name))
+            if val is not None:
+                daily_vals_by_date[row.local_date].append(val)
         elif row.record_type == "vital_point" and p.get("vital_type") == key:
             val = _num(p.get("value"))
             if val is None:
                 val = _num(p.get(field_name))
-        if val is None:
-            continue
-        all_vals.append(val)
-        bk = bucket_key_for_date(row.local_date, resolved_gran)
-        bucket_vals[bk].append(val)
+            if val is not None:
+                point_vals_by_date[row.local_date].append(val)
+
+    # Prefer granular `vital_point` samples per local_date when present; fall back to
+    # `daily_summary` only on days with no `vital_point` rows so hybrid metrics
+    # (`respiratory_rate`, `vo2_max`, `spo2`, `hydration`) are never double-counted.
+    bucket_vals: dict[str, list[float]] = defaultdict(list)
+    all_vals: list[float] = []
+    for d in sorted(set(point_vals_by_date.keys()) | set(daily_vals_by_date.keys())):
+        chosen = point_vals_by_date[d] if point_vals_by_date.get(d) else daily_vals_by_date[d]
+        bk = bucket_key_for_date(d, resolved_gran)
+        bucket_vals[bk].extend(chosen)
+        all_vals.extend(chosen)
 
     is_additive = key in ("steps", "distance", "active_kcal", "total_kcal", "resting_kcal", "active_minutes", "hydration", "elevation_gained")
     series = []
@@ -1121,7 +1134,35 @@ async def get_devices_status(
     }
 
 
-def _format_minute_label(minute_offset: int) -> str:
+def _parse_day_start(raw: Any, tz_name: str) -> tuple[datetime | None, ZoneInfo | None]:
+    if not isinstance(raw, str) or not raw.strip():
+        return None, None
+    text = raw.strip()
+    if text.endswith("Z"):
+        text = text[:-1] + "+00:00"
+    try:
+        dt = datetime.fromisoformat(text)
+    except ValueError:
+        return None, None
+    tz: ZoneInfo | None
+    try:
+        tz = ZoneInfo(tz_name)
+    except ZoneInfoNotFoundError:
+        tz = None
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=tz or UTC)
+    return dt, tz
+
+
+def _format_minute_label(
+    minute_offset: int,
+    day_start_dt: datetime | None = None,
+    tz: ZoneInfo | None = None,
+) -> str:
+    if day_start_dt is not None:
+        target = day_start_dt.astimezone(UTC) + timedelta(minutes=minute_offset)
+        local_dt = target.astimezone(tz) if tz is not None else target.astimezone(day_start_dt.tzinfo)
+        return local_dt.strftime("%H:%M")
     return f"{minute_offset // 60:02d}:{minute_offset % 60:02d}"
 
 
@@ -1179,8 +1220,12 @@ async def get_intraday_series(
     )
     payload: dict[str, Any] | None = None
     if row is not None:
-        payload = cipher.decode(row.payload_json, record_aad(account_id, "intraday_series"))
-    else:
+        decoded_pref = cipher.decode(row.payload_json, record_aad(account_id, "intraday_series"))
+        if str(decoded_pref.get("metric") or "").strip().lower() == metric_key:
+            payload = decoded_pref
+        else:
+            row = None
+    if payload is None:
         day_rows = (
             await session.scalars(
                 select(HealthRecord)
@@ -1260,15 +1305,17 @@ async def get_intraday_series(
             compact_val: int | float = int(round(num)) if float(num).is_integer() else round(num, 1)
             points_out.append([minute_offset, compact_val])
     else:
+        day_start_dt, display_tz = _parse_day_start(payload.get("day_start"), account.timezone)
         buckets: dict[int, list[float]] = defaultdict(list)
         for minute_offset, num in valid_pairs:
             buckets[(minute_offset // bucket_min) * bucket_min].append(num)
         for start_min in sorted(buckets.keys()):
             vals = buckets[start_min]
+            label = _format_minute_label(start_min, day_start_dt, display_tz)
             if metric_key == "steps":
                 points_out.append(
                     {
-                        "t": _format_minute_label(start_min),
+                        "t": label,
                         "minute_offset": start_min,
                         "sum": int(round(sum(vals))),
                         "count": len(vals),
@@ -1279,7 +1326,7 @@ async def get_intraday_series(
                 max_v = max(vals)
                 points_out.append(
                     {
-                        "t": _format_minute_label(start_min),
+                        "t": label,
                         "minute_offset": start_min,
                         "avg": _avg(vals, 1),
                         "min": int(round(min_v)) if float(min_v).is_integer() else round(min_v, 1),
@@ -1442,7 +1489,10 @@ async def get_workout_series(
     raw_interval = p.get("sample_interval_sec")
     sample_interval = (
         _median_positive_step(out_t)
-        if downsampled or not isinstance(raw_interval, int) or raw_interval <= 0
+        if downsampled
+        or isinstance(raw_interval, bool)
+        or not isinstance(raw_interval, int)
+        or raw_interval <= 0
         else raw_interval
     )
 
