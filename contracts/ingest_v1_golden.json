@@ -49,6 +49,28 @@
         "sleep_hr_avg": 54.0,
         "sleep_hr_min": 49,
         "sleep_hr_max": 68,
+        "stages": [
+          {
+            "stage": "deep",
+            "start": "2026-12-06T00:10:00+08:00",
+            "end": "2026-12-06T01:50:00+08:00"
+          },
+          {
+            "stage": "awake",
+            "start": "2026-12-06T01:50:00+08:00",
+            "end": "2026-12-06T02:00:00+08:00"
+          },
+          {
+            "stage": "light",
+            "start": "2026-12-06T02:00:00+08:00",
+            "end": "2026-12-06T05:00:00+08:00"
+          },
+          {
+            "stage": "rem",
+            "start": "2026-12-06T05:00:00+08:00",
+            "end": "2026-12-06T06:50:00+08:00"
+          }
+        ],
         "data_origin": "pkg.band"
       }
     },
@@ -100,6 +122,16 @@
           "z4_threshold": 5.0,
           "z5_max": 0.0
         },
+        "km_splits": [
+          {
+            "km": 1,
+            "duration_sec": 355,
+            "pace_sec_per_km": 355,
+            "distance_m": 1000.0,
+            "avg_hr": 142,
+            "elevation_gain_m": 4.2
+          }
+        ],
         "data_origin": "pkg.run"
       }
     },
@@ -130,6 +162,42 @@
         "delta_min_celsius": -0.1,
         "delta_max_celsius": 0.4,
         "data_origin": "pkg.band"
+      }
+    },
+    {
+      "record_type": "intraday_series",
+      "record_key": "local:intraday:2026-12-06:hr",
+      "local_date": "2026-12-06",
+      "recorded_at": "2026-12-06T23:59:00+08:00",
+      "payload": {
+        "metric": "hr",
+        "unit": "bpm",
+        "interval_sec": 60,
+        "day_start": "2026-12-06T00:00:00+08:00",
+        "offset_min": 420,
+        "valid_count": 3,
+        "min": 54,
+        "max": 62,
+        "avg": 58.0,
+        "values": [54, null, 58, 62]
+      }
+    },
+    {
+      "record_type": "workout_series",
+      "record_key": "ex:ex1",
+      "local_date": "2026-12-06",
+      "recorded_at": "2026-12-06T07:15:00+08:00",
+      "payload": {
+        "workout_record_key": "ex:ex1",
+        "start_time": "2026-12-06T07:15:00+08:00",
+        "end_time": "2026-12-06T07:45:00+08:00",
+        "sample_interval_sec": 5,
+        "point_count": 3,
+        "t_sec": [0, 5, 10],
+        "hr": [132, 140, 146],
+        "pace_sec_per_km": [370, 362, 355],
+        "altitude_m": [12.4, 12.8, 13.1],
+        "cadence_spm": [172, 174, 176]
       }
     }
   ],

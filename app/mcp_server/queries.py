@@ -16,6 +16,29 @@ from app.ingest.schemas import parse_iso_to_epoch_ms
 
 Granularity = Literal["auto", "day", "week", "month"]
 ResolvedGranularity = Literal["day", "week", "month"]
+IntradayMetric = Literal["hr", "steps", "stress", "spo2"]
+IntradayResolution = Literal["1h", "15m", "5m", "1m"]
+
+INTRADAY_UNITS: dict[str, str] = {
+    "hr": "bpm",
+    "steps": "count",
+    "stress": "score",
+    "spo2": "%",
+}
+
+INTRADAY_RESOLUTION_MINUTES: dict[str, int] = {
+    "1m": 1,
+    "5m": 5,
+    "15m": 15,
+    "1h": 60,
+}
+
+WORKOUT_SERIES_CHANNEL_ORDER: tuple[str, ...] = (
+    "hr",
+    "pace_sec_per_km",
+    "altitude_m",
+    "cadence_spm",
+)
 
 MS_PER_HOUR = 3_600_000
 MS_PER_24H = 24 * MS_PER_HOUR
@@ -432,6 +455,7 @@ async def get_sleep_analysis(
     start_date: str | None = None,
     end_date: str | None = None,
     include_naps: bool = True,
+    include_stages: bool = False,
     granularity: Granularity = "auto",
     clock_ms: int | None = None,
 ) -> dict[str, Any]:
@@ -472,6 +496,8 @@ async def get_sleep_analysis(
 
         if resolved_gran == "day":
             item = {"record_key": row.record_key, "local_date": row.local_date, **p}
+            if not include_stages:
+                item.pop("stages", None)
             sessions_out.append(item)
         else:
             bk = bucket_key_for_date(row.local_date, resolved_gran)
@@ -1093,3 +1119,355 @@ async def get_devices_status(
         ),
         "devices": devices,
     }
+
+
+def _format_minute_label(minute_offset: int) -> str:
+    return f"{minute_offset // 60:02d}:{minute_offset % 60:02d}"
+
+
+def _median_positive_step(t_sec: list[int | float]) -> int:
+    diffs = sorted(
+        int(round(t_sec[i] - t_sec[i - 1]))
+        for i in range(1, len(t_sec))
+        if t_sec[i] > t_sec[i - 1]
+    )
+    if not diffs:
+        return 1
+    return max(1, diffs[len(diffs) // 2])
+
+
+async def get_intraday_series(
+    *,
+    session: AsyncSession,
+    settings: Settings,
+    cipher: PayloadCipher,
+    account_id: str,
+    date_str: str | None = None,
+    metric: IntradayMetric = "hr",
+    resolution: IntradayResolution = "15m",
+    clock_ms: int | None = None,
+) -> dict[str, Any]:
+    """Reads a single day's compact 1-minute intraday array with on-demand bucket aggregation."""
+    metric_key = metric.strip().lower()
+    if metric_key not in INTRADAY_UNITS:
+        allowed = ", ".join(sorted(INTRADAY_UNITS.keys()))
+        raise ValueError(f"Unsupported intraday metric '{metric}'. Allowed: {allowed}")
+    res_key = resolution.strip().lower()
+    if res_key not in INTRADAY_RESOLUTION_MINUTES:
+        raise ValueError(f"Unsupported resolution '{resolution}'. Allowed: 1h, 15m, 5m, 1m")
+
+    ts = now_ms() if clock_ms is None else clock_ms
+    account, avail_from, avail_to = await _load_account_and_bounds(
+        session, account_id, ts, ("intraday_series",)
+    )
+    target_date = (
+        date.fromisoformat(date_str.strip())
+        if date_str and date_str.strip()
+        else _account_today(account.timezone, ts)
+    )
+    iso_date = target_date.isoformat()
+    bucket_min = INTRADAY_RESOLUTION_MINUTES[res_key]
+    preferred_key = f"local:intraday:{iso_date}:{metric_key}"
+
+    row = await session.scalar(
+        select(HealthRecord).where(
+            HealthRecord.account_id == account_id,
+            HealthRecord.record_type == "intraday_series",
+            HealthRecord.record_key == preferred_key,
+            HealthRecord.expires_at >= ts,
+        )
+    )
+    payload: dict[str, Any] | None = None
+    if row is not None:
+        payload = cipher.decode(row.payload_json, record_aad(account_id, "intraday_series"))
+    else:
+        day_rows = (
+            await session.scalars(
+                select(HealthRecord)
+                .where(
+                    HealthRecord.account_id == account_id,
+                    HealthRecord.record_type == "intraday_series",
+                    HealthRecord.local_date == iso_date,
+                    HealthRecord.expires_at >= ts,
+                )
+                .order_by(HealthRecord.updated_at.desc())
+            )
+        ).all()
+        for candidate in day_rows:
+            decoded = cipher.decode(
+                candidate.payload_json, record_aad(account_id, "intraday_series")
+            )
+            if str(decoded.get("metric") or "").strip().lower() == metric_key:
+                row = candidate
+                payload = decoded
+                break
+
+    unit = INTRADAY_UNITS[metric_key]
+    if payload is None:
+        return {
+            "meta": _build_meta(
+                settings=settings,
+                tz_name=account.timezone,
+                available_from=avail_from,
+                available_to=avail_to,
+                requested_from=iso_date,
+                requested_to=iso_date,
+                custom_hint=(
+                    f"No cached intraday '{metric_key}' series for {iso_date}. "
+                    f"1-minute intraday series are uploaded only within the rolling "
+                    f"{settings.retention_days}-day live hot cache (not during historical backfill)."
+                ),
+            ),
+            "date": iso_date,
+            "metric": metric_key,
+            "unit": unit,
+            "resolution": res_key,
+            "interval_sec": bucket_min * 60,
+            "day_start": None,
+            "found": False,
+            "summary": None,
+            "points": [],
+        }
+
+    raw_offset = payload.get("offset_min")
+    offset_min = (
+        raw_offset
+        if isinstance(raw_offset, int) and not isinstance(raw_offset, bool) and raw_offset >= 0
+        else 0
+    )
+    raw_values = payload.get("values") if isinstance(payload.get("values"), list) else []
+
+    valid_pairs: list[tuple[int, float]] = []
+    for idx, val in enumerate(raw_values):
+        num = _num(val)
+        if num is None:
+            continue
+        valid_pairs.append((offset_min + idx, num))
+
+    all_nums = [v for _, v in valid_pairs]
+    summary: dict[str, Any] = {
+        "valid_count": len(all_nums),
+        "min": _min(all_nums, 1),
+        "max": _max(all_nums, 1),
+        "avg": _avg(all_nums, 1),
+    }
+    if metric_key == "steps":
+        summary["total"] = int(round(sum(all_nums))) if all_nums else 0
+
+    points_out: list[Any] = []
+    if res_key == "1m":
+        for minute_offset, num in valid_pairs:
+            compact_val: int | float = int(round(num)) if float(num).is_integer() else round(num, 1)
+            points_out.append([minute_offset, compact_val])
+    else:
+        buckets: dict[int, list[float]] = defaultdict(list)
+        for minute_offset, num in valid_pairs:
+            buckets[(minute_offset // bucket_min) * bucket_min].append(num)
+        for start_min in sorted(buckets.keys()):
+            vals = buckets[start_min]
+            if metric_key == "steps":
+                points_out.append(
+                    {
+                        "t": _format_minute_label(start_min),
+                        "minute_offset": start_min,
+                        "sum": int(round(sum(vals))),
+                        "count": len(vals),
+                    }
+                )
+            else:
+                min_v = min(vals)
+                max_v = max(vals)
+                points_out.append(
+                    {
+                        "t": _format_minute_label(start_min),
+                        "minute_offset": start_min,
+                        "avg": _avg(vals, 1),
+                        "min": int(round(min_v)) if float(min_v).is_integer() else round(min_v, 1),
+                        "max": int(round(max_v)) if float(max_v).is_integer() else round(max_v, 1),
+                        "count": len(vals),
+                    }
+                )
+
+    result: dict[str, Any] = {
+        "meta": _build_meta(
+            settings=settings,
+            tz_name=account.timezone,
+            available_from=avail_from,
+            available_to=avail_to,
+            requested_from=iso_date,
+            requested_to=iso_date,
+        ),
+        "date": iso_date,
+        "metric": metric_key,
+        "unit": str(payload.get("unit") or unit),
+        "resolution": res_key,
+        "interval_sec": bucket_min * 60,
+        "day_start": payload.get("day_start"),
+        "found": True,
+        "summary": summary,
+        "points": points_out,
+    }
+    if res_key == "1m":
+        result["point_format"] = "[minute_offset, value]"
+    return result
+
+
+def _downsample_workout_channels(
+    t_sec: list[int | float],
+    channels: dict[str, list[int | float | None]],
+    max_points: int,
+) -> tuple[list[int], dict[str, list[int | float | None]]]:
+    n = len(t_sec)
+    if n <= max_points:
+        return (
+            [int(round(t)) for t in t_sec],
+            {k: list(v) for k, v in channels.items()},
+        )
+    if max_points <= 1:
+        return (
+            [int(round(t_sec[0]))],
+            {k: [v[0]] for k, v in channels.items()},
+        )
+
+    out_t: list[int] = []
+    out_ch: dict[str, list[int | float | None]] = {k: [] for k in channels}
+    for b in range(max_points):
+        start_idx = (b * n) // max_points
+        end_idx = ((b + 1) * n) // max_points
+        if end_idx <= start_idx:
+            end_idx = min(n, start_idx + 1)
+        if b == 0:
+            rep_t = t_sec[0]
+        elif b == max_points - 1:
+            rep_t = t_sec[n - 1]
+        else:
+            rep_t = t_sec[(start_idx + end_idx - 1) // 2]
+        out_t.append(int(round(rep_t)))
+
+        for ch_name, raw_vals in channels.items():
+            valid = [float(v) for v in raw_vals[start_idx:end_idx] if _num(v) is not None]
+            if not valid:
+                out_ch[ch_name].append(None)
+            elif ch_name == "altitude_m":
+                out_ch[ch_name].append(round(sum(valid) / len(valid), 1))
+            else:
+                out_ch[ch_name].append(int(round(sum(valid) / len(valid))))
+    return out_t, out_ch
+
+
+async def get_workout_series(
+    *,
+    session: AsyncSession,
+    settings: Settings,
+    cipher: PayloadCipher,
+    account_id: str,
+    record_key: str,
+    max_points: int = 360,
+    clock_ms: int | None = None,
+) -> dict[str, Any]:
+    """Reads a single workout's high-frequency time-series curves with optional downsampling."""
+    cleaned_key = record_key.strip()
+    if not cleaned_key:
+        raise ValueError("record_key must not be blank.")
+    clamped_max = max(1, min(max_points, 3600))
+
+    ts = now_ms() if clock_ms is None else clock_ms
+    account, avail_from, avail_to = await _load_account_and_bounds(
+        session, account_id, ts, ("workout_series",)
+    )
+    row = await session.scalar(
+        select(HealthRecord).where(
+            HealthRecord.account_id == account_id,
+            HealthRecord.record_type == "workout_series",
+            HealthRecord.record_key == cleaned_key,
+            HealthRecord.expires_at >= ts,
+        )
+    )
+    if row is None:
+        return {
+            "meta": _build_meta(
+                settings=settings,
+                tz_name=account.timezone,
+                available_from=avail_from,
+                available_to=avail_to,
+                custom_hint=(
+                    f"No high-resolution workout series cached for '{cleaned_key}'. "
+                    f"Workout series are uploaded only for workouts inside the rolling "
+                    f"{settings.retention_days}-day live hot cache that have HR or track samples."
+                ),
+            ),
+            "workout_record_key": cleaned_key,
+            "local_date": None,
+            "found": False,
+            "downsampled": False,
+            "original_point_count": 0,
+            "point_count": 0,
+            "channels": [],
+            "t_sec": [],
+        }
+
+    p = cipher.decode(row.payload_json, record_aad(account_id, "workout_series"))
+    raw_t = p.get("t_sec") if isinstance(p.get("t_sec"), list) else []
+    t_sec: list[int | float] = [float(x) for x in raw_t if _num(x) is not None]
+    orig_count = len(t_sec)
+
+    present_channels: dict[str, list[int | float | None]] = {}
+    channel_stats: dict[str, dict[str, Any]] = {}
+    for ch in WORKOUT_SERIES_CHANNEL_ORDER:
+        raw_vals = p.get(ch)
+        if not isinstance(raw_vals, list) or len(raw_vals) != orig_count:
+            continue
+        norm: list[int | float | None] = []
+        valid_nums: list[float] = []
+        for item in raw_vals:
+            v = _num(item)
+            if v is None:
+                norm.append(None)
+            else:
+                valid_nums.append(v)
+                norm.append(round(v, 1) if ch == "altitude_m" else int(round(v)))
+        if not valid_nums:
+            continue
+        present_channels[ch] = norm
+        digits = 1 if ch == "altitude_m" else 0
+        channel_stats[ch] = {
+            "valid_count": len(valid_nums),
+            "avg": _avg(valid_nums, 1),
+            "min": _min(valid_nums, digits),
+            "max": _max(valid_nums, digits),
+        }
+
+    downsampled = orig_count > clamped_max
+    out_t, out_ch = _downsample_workout_channels(t_sec, present_channels, clamped_max)
+    raw_interval = p.get("sample_interval_sec")
+    sample_interval = (
+        _median_positive_step(out_t)
+        if downsampled or not isinstance(raw_interval, int) or raw_interval <= 0
+        else raw_interval
+    )
+
+    result: dict[str, Any] = {
+        "meta": _build_meta(
+            settings=settings,
+            tz_name=account.timezone,
+            available_from=avail_from,
+            available_to=avail_to,
+            requested_from=row.local_date,
+            requested_to=row.local_date,
+        ),
+        "workout_record_key": str(p.get("workout_record_key") or cleaned_key),
+        "local_date": row.local_date,
+        "start_time": p.get("start_time"),
+        "end_time": p.get("end_time"),
+        "found": True,
+        "downsampled": downsampled,
+        "sample_interval_sec": sample_interval,
+        "original_point_count": orig_count,
+        "point_count": len(out_t),
+        "channels": list(out_ch.keys()),
+        "summary": channel_stats,
+        "t_sec": out_t,
+    }
+    for ch_name, vals in out_ch.items():
+        result[ch_name] = vals
+    return result

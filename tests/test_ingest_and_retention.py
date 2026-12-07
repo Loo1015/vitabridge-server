@@ -324,3 +324,200 @@ async def test_batch_size_gzip_bomb_and_account_quota_guardrails(tmp_path: Path)
             )
             assert r_cap.status_code == 429
             assert r_cap.json()["code"] == "account_quota_exceeded"
+
+
+async def test_route_points_and_series_validation_and_identity_blacklist(tmp_path: Path):
+    app = create_app(_settings(tmp_path))
+    async with app.router.lifespan_context(app):
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            reg = (await client.post("/v1/auth/register", json={"timezone": "Asia/Shanghai"})).json()
+            access, mcp_tok = reg["access_token"], reg["mcp_token"]
+            sync_hdr = {"Authorization": f"Bearer {access}"}
+            read_hdr = {"Authorization": f"Bearer {mcp_tok}"}
+
+            # > 300 route_points -> 422
+            bad_route = await client.post(
+                "/v1/ingest",
+                headers=sync_hdr,
+                json={
+                    "delivery_id": "bad-route-len",
+                    "records": [
+                        {
+                            "record_type": "exercise_session",
+                            "record_key": "ex:too-many",
+                            "local_date": "2026-12-06",
+                            "recorded_at": "2026-12-06T08:00:00+08:00",
+                            "payload": {
+                                "category": "running",
+                                "route_points": [[31.23, 121.47] for _ in range(301)],
+                            },
+                        }
+                    ],
+                },
+            )
+            assert bad_route.status_code == 422
+
+            # Out-of-range latitude -> 422
+            bad_lat = await client.post(
+                "/v1/ingest",
+                headers=sync_hdr,
+                json={
+                    "delivery_id": "bad-route-lat",
+                    "records": [
+                        {
+                            "record_type": "exercise_session",
+                            "record_key": "ex:bad-lat",
+                            "local_date": "2026-12-06",
+                            "recorded_at": "2026-12-06T08:00:00+08:00",
+                            "payload": {
+                                "category": "running",
+                                "route_points": [[95.0, 121.47]],
+                            },
+                        }
+                    ],
+                },
+            )
+            assert bad_lat.status_code == 422
+
+            # intraday_series > 1500 values -> 422
+            bad_intraday = await client.post(
+                "/v1/ingest",
+                headers=sync_hdr,
+                json={
+                    "delivery_id": "bad-intraday",
+                    "records": [
+                        {
+                            "record_type": "intraday_series",
+                            "record_key": "local:intraday:2026-12-06:hr",
+                            "local_date": "2026-12-06",
+                            "recorded_at": "2026-12-06T23:59:00+08:00",
+                            "payload": {"metric": "hr", "values": [60] * 1501},
+                        }
+                    ],
+                },
+            )
+            assert bad_intraday.status_code == 422
+
+            # workout_series channel length mismatch & > 3600 points -> 422
+            bad_ws = await client.post(
+                "/v1/ingest",
+                headers=sync_hdr,
+                json={
+                    "delivery_id": "bad-ws-len",
+                    "records": [
+                        {
+                            "record_type": "workout_series",
+                            "record_key": "local:summary:1",
+                            "local_date": "2026-12-06",
+                            "recorded_at": "2026-12-06T08:00:00+08:00",
+                            "payload": {"t_sec": [0, 5, 10], "hr": [110, 115]},
+                        }
+                    ],
+                },
+            )
+            assert bad_ws.status_code == 422
+
+            bad_ws_count = await client.post(
+                "/v1/ingest",
+                headers=sync_hdr,
+                json={
+                    "delivery_id": "bad-ws-count",
+                    "records": [
+                        {
+                            "record_type": "workout_series",
+                            "record_key": "local:summary:2",
+                            "local_date": "2026-12-06",
+                            "recorded_at": "2026-12-06T08:00:00+08:00",
+                            "payload": {"t_sec": list(range(3601))},
+                        }
+                    ],
+                },
+            )
+            assert bad_ws_count.status_code == 422
+
+            bad_intraday_offset = await client.post(
+                "/v1/ingest",
+                headers=sync_hdr,
+                json={
+                    "delivery_id": "bad-intraday-offset",
+                    "records": [
+                        {
+                            "record_type": "intraday_series",
+                            "record_key": "local:intraday:2026-12-06:steps",
+                            "local_date": "2026-12-06",
+                            "recorded_at": "2026-12-06T23:59:00+08:00",
+                            "payload": {"metric": "steps", "offset_min": 1495, "values": [1] * 6},
+                        }
+                    ],
+                },
+            )
+            assert bad_intraday_offset.status_code == 422
+
+            # Identity/comms keys stripped everywhere, while valid 300-point route_points kept on exercise_session
+            # and stripped if injected into daily_summary / sleep_session.
+            ok_res = await client.post(
+                "/v1/ingest",
+                headers=sync_hdr,
+                json={
+                    "delivery_id": "ok-route-and-strip",
+                    "records": [
+                        {
+                            "record_type": "exercise_session",
+                            "record_key": "ex:ok-300",
+                            "local_date": "2026-12-06",
+                            "recorded_at": "2026-12-06T08:00:00+08:00",
+                            "payload": {
+                                "category": "running",
+                                "route_points": [[31.23, 121.47, 10.0, i * 5] for i in range(300)],
+                                "mac_address": "AA:BB:CC:DD:EE:FF",
+                                "email": "alice@example.com",
+                                "phone_number": "13800138000",
+                                "notification_body": "secret otp 123456",
+                                "real_name": "Alice",
+                                "alarms": ["07:00"],
+                                "watchface_files": ["dial.bin"],
+                            },
+                        },
+                        {
+                            "record_type": "sleep_session",
+                            "record_key": "slp:strip-route",
+                            "local_date": "2026-12-06",
+                            "recorded_at": "2026-12-06T07:00:00+08:00",
+                            "payload": {
+                                "total_sleep_minutes": 400,
+                                "route_points": [[31.23, 121.47]],
+                                "phone": "12345",
+                            },
+                        },
+                    ],
+                },
+            )
+            assert ok_res.status_code == 200
+
+            wo = (
+                await client.get(
+                    "/v1/health/workouts?start_date=2026-12-06&end_date=2026-12-06",
+                    headers=read_hdr,
+                )
+            ).json()["workouts"][0]
+            assert len(wo["route_points"]) == 300
+            for forbidden in (
+                "mac_address",
+                "email",
+                "phone_number",
+                "notification_body",
+                "real_name",
+                "alarms",
+                "watchface_files",
+            ):
+                assert forbidden not in wo
+
+            slp = (
+                await client.get(
+                    "/v1/health/sleep?start_date=2026-12-06&end_date=2026-12-06",
+                    headers=read_hdr,
+                )
+            ).json()["sessions"][0]
+            assert "route_points" not in slp
+            assert "phone" not in slp
+

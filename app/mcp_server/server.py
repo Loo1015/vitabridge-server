@@ -76,7 +76,8 @@ def build_mcp_server(runtime: AppRuntime) -> MCPServer:
         name="get_sleep_analysis",
         description=(
             "Get sleep sessions or rolled-up sleep trends including deep/light/REM/awake minutes, "
-            "awake count, naps (is_nap), sleep score, and sleep heart-rate statistics."
+            "awake count, naps (is_nap), sleep score, and sleep heart-rate statistics. Pass "
+            "`include_stages=true` only when you need the per-night stage timeline array."
         ),
     )
     async def get_sleep_analysis(
@@ -84,6 +85,7 @@ def build_mcp_server(runtime: AppRuntime) -> MCPServer:
         start_date: str | None = None,
         end_date: str | None = None,
         include_naps: bool = True,
+        include_stages: bool = False,
         granularity: queries.Granularity = "auto",
     ) -> str:
         principal = _require_context_principal()
@@ -97,6 +99,7 @@ def build_mcp_server(runtime: AppRuntime) -> MCPServer:
                 start_date=start_date,
                 end_date=end_date,
                 include_naps=include_naps,
+                include_stages=include_stages,
                 granularity=granularity,
             )
         return _to_json_text(result)
@@ -134,7 +137,8 @@ def build_mcp_server(runtime: AppRuntime) -> MCPServer:
         description=(
             "Get exercise sessions (or weekly/monthly workout rollups for >90 day spans) "
             "including category, duration, calories, HR stats, Z1-Z5 HR zone minutes, distance/"
-            "pace, segments, and optional notes/strength exercises. GPS routes are never stored."
+            "pace, coordinate-free km_splits, structured strength_exercises (with drop-set parts), "
+            "segments, optional notes, and opt-in simplified route_points (<=300 pts)."
         ),
     )
     async def get_workouts(
@@ -235,6 +239,58 @@ def build_mcp_server(runtime: AppRuntime) -> MCPServer:
                 settings=runtime.settings,
                 cipher=runtime.cipher,
                 account_id=principal.account_id,
+            )
+        return _to_json_text(result)
+
+    @mcp.tool(
+        name="get_intraday_series",
+        description=(
+            "Get on-demand single-day intraday curve (`hr`, `steps`, `stress`, or `spo2`) from "
+            "the rolling 30-day live hot cache. Defaults to `resolution='15m'` (bucketed avg/min/"
+            "max or step sums); pass `resolution='1m'` for compact `[minute_offset, value]` pairs "
+            "skipping nulls."
+        ),
+    )
+    async def get_intraday_series(
+        date: str | None = None,
+        metric: queries.IntradayMetric = "hr",
+        resolution: queries.IntradayResolution = "15m",
+    ) -> str:
+        principal = _require_context_principal()
+        async with runtime.db.session_factory() as session:
+            result = await queries.get_intraday_series(
+                session=session,
+                settings=runtime.settings,
+                cipher=runtime.cipher,
+                account_id=principal.account_id,
+                date_str=date,
+                metric=metric,
+                resolution=resolution,
+            )
+        return _to_json_text(result)
+
+    @mcp.tool(
+        name="get_workout_series",
+        description=(
+            "Get on-demand high-frequency per-workout curves (`t_sec`, `hr`, `pace_sec_per_km`, "
+            "`altitude_m`, `cadence_spm`) for a specific `record_key` returned by `get_workouts` "
+            "(available for the rolling 30-day live cache). Defaults to `max_points=360` "
+            "(up to 3600 for full resolution)."
+        ),
+    )
+    async def get_workout_series(
+        record_key: str,
+        max_points: int = 360,
+    ) -> str:
+        principal = _require_context_principal()
+        async with runtime.db.session_factory() as session:
+            result = await queries.get_workout_series(
+                session=session,
+                settings=runtime.settings,
+                cipher=runtime.cipher,
+                account_id=principal.account_id,
+                record_key=record_key,
+                max_points=max_points,
             )
         return _to_json_text(result)
 

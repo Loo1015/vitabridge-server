@@ -42,8 +42,8 @@ async def health_api_guide(
             "method": "GET",
             "path": "/v1/health/sleep",
             "mcp_tool": "get_sleep_analysis",
-            "params": "days=14, start_date, end_date, include_naps=true, granularity=auto|day|week|month",
-            "summary": "Sleep sessions with stage durations (deep/light/REM/awake), awake count, naps, and sleep HR stats.",
+            "params": "days=14, start_date, end_date, include_naps=true, include_stages=false, granularity=auto|day|week|month",
+            "summary": "Sleep sessions with stage durations (deep/light/REM/awake), awake count, naps, sleep HR stats, and optional stage timeline (`include_stages=true`).",
         },
         {
             "method": "GET",
@@ -57,7 +57,21 @@ async def health_api_guide(
             "path": "/v1/health/workouts",
             "mcp_tool": "get_workouts",
             "params": "days=14, start_date, end_date, category, limit=50, granularity=auto|day|week|month",
-            "summary": "Exercise sessions (duration, kcal, HR, Z1-Z5 zones, distance/pace, segments, optional notes — never GPS routes).",
+            "summary": "Exercise sessions (duration, kcal, HR, Z1-Z5 zones, distance/pace, coordinate-free km_splits, structured strength_exercises with drop-set parts, segments, optional notes, and opt-in simplified route_points).",
+        },
+        {
+            "method": "GET",
+            "path": "/v1/health/workouts/{record_key}/series",
+            "mcp_tool": "get_workout_series",
+            "params": "record_key (path, e.g. local:summary:99 or hc:uuid), max_points=360 (1..3600)",
+            "summary": "On-demand high-frequency per-workout curves (t_sec, hr, pace_sec_per_km, altitude_m, cadence_spm) from the rolling 30-day live cache.",
+        },
+        {
+            "method": "GET",
+            "path": "/v1/health/intraday",
+            "mcp_tool": "get_intraday_series",
+            "params": "date=YYYY-MM-DD (default today), metric=hr|steps|stress|spo2 (default hr), resolution=1h|15m|5m|1m (default 15m)",
+            "summary": "On-demand single-day intraday curve (bucketed avg/min/max or step sums; compact [minute_offset, value] pairs skipping nulls at 1m) from the rolling 30-day live cache.",
         },
         {
             "method": "GET",
@@ -102,7 +116,12 @@ async def health_api_guide(
                         "91_to_365_days": "week",
                         "over_365_days": "month",
                     },
-                    "privacy": "GPS routes, raw minute/second sensor arrays, and real Bluetooth MAC addresses are never stored.",
+                    "privacy": (
+                        "Identity/comms PII and real Bluetooth MAC addresses are never stored. "
+                        "Free-text workout notes and simplified GPS route_points (<=300 pts, "
+                        "200m endpoint privacy trim) are opt-in and off by default. High-resolution "
+                        "intraday and workout curves are cached only inside the rolling live window."
+                    ),
                 },
                 "endpoints": endpoints,
             }
@@ -172,6 +191,7 @@ async def rest_sleep(
     start_date: str | None = Query(default=None),
     end_date: str | None = Query(default=None),
     include_naps: bool = Query(default=True),
+    include_stages: bool = Query(default=False),
     granularity: queries.Granularity = Query(default="auto"),
     principal: ReadPrincipal = Depends(require_read_principal),
     runtime: AppRuntime = Depends(get_runtime),
@@ -187,6 +207,7 @@ async def rest_sleep(
             start_date=start_date,
             end_date=end_date,
             include_naps=include_naps,
+            include_stages=include_stages,
             granularity=granularity,
         )
     except ValueError as exc:
@@ -242,6 +263,50 @@ async def rest_workouts(
             category=category,
             limit=limit,
             granularity=granularity,
+        )
+    except ValueError as exc:
+        raise _handle_value_error(exc) from exc
+
+
+@router.get("/workouts/{record_key:path}/series")
+async def rest_workout_series(
+    record_key: str,
+    max_points: int = Query(default=360, ge=1, le=3600),
+    principal: ReadPrincipal = Depends(require_read_principal),
+    runtime: AppRuntime = Depends(get_runtime),
+    session: AsyncSession = Depends(get_db_session),
+) -> dict:
+    try:
+        return await queries.get_workout_series(
+            session=session,
+            settings=runtime.settings,
+            cipher=runtime.cipher,
+            account_id=principal.account_id,
+            record_key=record_key,
+            max_points=max_points,
+        )
+    except ValueError as exc:
+        raise _handle_value_error(exc) from exc
+
+
+@router.get("/intraday")
+async def rest_intraday(
+    date: str | None = Query(default=None, description="Local calendar date (YYYY-MM-DD)"),
+    metric: queries.IntradayMetric = Query(default="hr"),
+    resolution: queries.IntradayResolution = Query(default="15m"),
+    principal: ReadPrincipal = Depends(require_read_principal),
+    runtime: AppRuntime = Depends(get_runtime),
+    session: AsyncSession = Depends(get_db_session),
+) -> dict:
+    try:
+        return await queries.get_intraday_series(
+            session=session,
+            settings=runtime.settings,
+            cipher=runtime.cipher,
+            account_id=principal.account_id,
+            date_str=date,
+            metric=metric,
+            resolution=resolution,
         )
     except ValueError as exc:
         raise _handle_value_error(exc) from exc

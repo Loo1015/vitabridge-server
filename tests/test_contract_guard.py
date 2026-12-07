@@ -136,6 +136,19 @@ async def test_golden_ingest_v1_fixture_roundtrip_across_queries(tmp_path: Path)
             assert sleep.status_code == 200
             assert sleep.json()["summary"]["main_sleep_nights"] == 1
             assert sleep.json()["summary"]["avg_total_sleep_minutes"] == 390.0
+            assert "stages" not in sleep.json()["sessions"][0]
+
+            sleep_stages = await client.get(
+                "/v1/health/sleep",
+                headers=read_hdr,
+                params={
+                    "start_date": "2026-12-06",
+                    "end_date": "2026-12-06",
+                    "include_stages": "true",
+                },
+            )
+            assert sleep_stages.status_code == 200
+            assert len(sleep_stages.json()["sessions"][0]["stages"]) == 4
 
             body = await client.get(
                 "/v1/health/body-composition",
@@ -179,3 +192,23 @@ async def test_golden_ingest_v1_fixture_roundtrip_across_queries(tmp_path: Path)
             )
             assert evts.status_code == 200
             assert evts.json()["events"][0]["event_type"] == "scale_weighed"
+
+            intr = await client.get(
+                "/v1/health/intraday",
+                headers=read_hdr,
+                params={"date": "2026-12-06", "metric": "hr", "resolution": "1m"},
+            )
+            assert intr.status_code == 200
+            intr_body = intr.json()
+            assert intr_body["found"] is True
+            assert intr_body["points"] == [[420, 54], [422, 58], [423, 62]]
+
+            ws = await client.get(
+                "/v1/health/workouts/ex:ex1/series",
+                headers=read_hdr,
+            )
+            assert ws.status_code == 200
+            ws_body = ws.json()
+            assert ws_body["found"] is True
+            assert ws_body["point_count"] == 3
+            assert ws_body["hr"] == [132, 140, 146]

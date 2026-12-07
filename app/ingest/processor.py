@@ -114,7 +114,7 @@ async def process_ingest(
         # 5. Deduplicate within the incoming batch by (record_type, record_key) — last write wins.
         deduped_records: dict[tuple[str, str], dict[str, object]] = {}
         for rec in body.records:
-            clean_payload = sanitize_payload(rec.payload)
+            clean_payload = sanitize_payload(rec.payload, record_type=rec.record_type)
             if not isinstance(clean_payload, dict):
                 clean_payload = {}
             clean_payload["recorded_at"] = rec.recorded_at

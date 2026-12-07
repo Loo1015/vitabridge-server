@@ -37,7 +37,10 @@ async def test_auto_granularity_truncation_hints_events_24h_cap_and_mcp_parity(t
             assert "/v1/health/overview" in guide_md.text
             guide_json = await client.get("/v1/health/guide?format=json")
             assert guide_json.status_code == 200
-            assert len(guide_json.json()["endpoints"]) == 7
+            assert len(guide_json.json()["endpoints"]) == 9
+            assert "/v1/health/intraday" in guide_md.text
+            assert "/v1/health/workouts/{record_key}/series" in guide_md.text
+            assert "include_stages=false" in guide_md.text
 
             reg = (await client.post("/v1/auth/register", json={"timezone": "Asia/Shanghai"})).json()
             access, mcp_tok = reg["access_token"], reg["mcp_token"]
@@ -237,7 +240,7 @@ async def test_auto_granularity_truncation_hints_events_24h_cap_and_mcp_parity(t
             assert mcp_payload["summary"] == d_res["summary"]
             assert mcp_payload["meta"]["granularity"] == "day"
 
-            # Verify tools/list exposes all 7 strictly read-only tools.
+            # Verify tools/list exposes all 9 strictly read-only tools.
             list_res = await client.post(
                 "/mcp",
                 headers=mcp_headers,
@@ -253,6 +256,8 @@ async def test_auto_granularity_truncation_hints_events_24h_cap_and_mcp_parity(t
                 "get_vitals",
                 "get_recent_events",
                 "get_devices_status",
+                "get_intraday_series",
+                "get_workout_series",
             }
 
             # Verify sleep, body-composition, vitals (incl. blood_pressure), devices, and cross-account isolation.
@@ -425,5 +430,293 @@ async def test_overview_summary_includes_hrv_spo2_stress_and_kcal(tmp_path: Path
             assert s["avg_stress"] == 33.0
             assert s["avg_active_kcal"] == 500.0
             assert s["avg_total_kcal"] == 2200.0
+
+
+async def test_sleep_stages_intraday_and_workout_series_endpoints_and_mcp(tmp_path: Path):
+    app = create_app(_settings(tmp_path))
+    async with app.router.lifespan_context(app):
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            reg = (await client.post("/v1/auth/register", json={"timezone": "Asia/Shanghai"})).json()
+            access, mcp_tok = reg["access_token"], reg["mcp_token"]
+            sync_hdr = {"Authorization": f"Bearer {access}"}
+            read_hdr = {"Authorization": f"Bearer {mcp_tok}"}
+            mcp_hdr = {
+                "Authorization": f"Bearer {mcp_tok}",
+                "Accept": "application/json, text/event-stream",
+            }
+
+            # 250 sleep stages (> legacy 200 cap) must be preserved end-to-end.
+            many_stages = [
+                {
+                    "stage": "light" if i % 2 == 0 else "deep",
+                    "start": f"2026-12-06T00:{i // 60:02d}:{i % 60:02d}+08:00",
+                    "end": f"2026-12-06T00:{(i + 1) // 60:02d}:{(i + 1) % 60:02d}+08:00",
+                }
+                for i in range(250)
+            ]
+            # 1500 intraday values (25h DST day) with non-null points across 08:00..08:19.
+            hr_vals: list[int | None] = [None] * 1440
+            for m in range(480, 495):
+                hr_vals[m] = 60 + (m - 480)
+            hr_vals[500] = 100
+            steps_vals: list[int | None] = [10, 20, None, 30, 40, 50]  # offset_min=480 -> 08:00..08:05
+
+            # 720-point workout series (> legacy 200 cap, 5s interval = 1 hour).
+            t_sec = [i * 5 for i in range(720)]
+            wk_hr = [100 + (i % 50) for i in range(720)]
+            wk_alt = [round(10.0 + i * 0.05, 1) for i in range(720)]
+
+            ing = await client.post(
+                "/v1/ingest",
+                headers=sync_hdr,
+                json={
+                    "delivery_id": "series-1",
+                    "mode": "live",
+                    "records": [
+                        {
+                            "record_type": "sleep_session",
+                            "record_key": "local:sleep:1",
+                            "local_date": "2026-12-06",
+                            "recorded_at": "2026-12-06T07:00:00+08:00",
+                            "payload": {
+                                "start_time": "2026-12-05T23:00:00+08:00",
+                                "end_time": "2026-12-06T07:00:00+08:00",
+                                "is_nap": False,
+                                "total_sleep_minutes": 480,
+                                "deep_minutes": 120,
+                                "light_minutes": 260,
+                                "rem_minutes": 100,
+                                "stages": many_stages,
+                            },
+                        },
+                        {
+                            "record_type": "exercise_session",
+                            "record_key": "local:summary:99",
+                            "local_date": "2026-12-06",
+                            "recorded_at": "2026-12-06T18:00:00+08:00",
+                            "payload": {
+                                "category": "running",
+                                "title": "Evening Run",
+                                "duration_minutes": 60,
+                                "avg_heart_rate": 124,
+                                "route_points": [[31.23041, 121.47371, 12.0, 0], [31.23512, 121.47891, 14.5, 300]],
+                                "route_trimmed_meters": 200,
+                            },
+                        },
+                        {
+                            "record_type": "intraday_series",
+                            "record_key": "local:intraday:2026-12-06:hr",
+                            "local_date": "2026-12-06",
+                            "recorded_at": "2026-12-06T23:59:00+08:00",
+                            "payload": {
+                                "metric": "hr",
+                                "unit": "bpm",
+                                "interval_sec": 60,
+                                "day_start": "2026-12-06T00:00:00+08:00",
+                                "values": hr_vals,
+                            },
+                        },
+                        {
+                            "record_type": "intraday_series",
+                            "record_key": "local:intraday:2026-12-06:steps",
+                            "local_date": "2026-12-06",
+                            "recorded_at": "2026-12-06T23:59:00+08:00",
+                            "payload": {
+                                "metric": "steps",
+                                "unit": "count",
+                                "interval_sec": 60,
+                                "day_start": "2026-12-06T00:00:00+08:00",
+                                "offset_min": 480,
+                                "values": steps_vals,
+                            },
+                        },
+                        {
+                            "record_type": "workout_series",
+                            "record_key": "local:summary:99",
+                            "local_date": "2026-12-06",
+                            "recorded_at": "2026-12-06T18:00:00+08:00",
+                            "payload": {
+                                "workout_record_key": "local:summary:99",
+                                "start_time": "2026-12-06T18:00:00+08:00",
+                                "end_time": "2026-12-06T19:00:00+08:00",
+                                "sample_interval_sec": 5,
+                                "point_count": 720,
+                                "t_sec": t_sec,
+                                "hr": wk_hr,
+                                "altitude_m": wk_alt,
+                            },
+                        },
+                    ],
+                },
+            )
+            assert ing.status_code == 200
+            assert ing.json()["accepted_records"] == 5
+
+            # Overview & workouts MUST NOT bloat with stages, intraday_series, or workout_series.
+            ov = (
+                await client.get(
+                    "/v1/health/overview?start_date=2026-12-06&end_date=2026-12-06",
+                    headers=read_hdr,
+                )
+            ).json()
+            assert "stages" not in json.dumps(ov)
+            assert "t_sec" not in json.dumps(ov)
+            assert "values" not in json.dumps(ov)
+
+            wk_list = (
+                await client.get(
+                    "/v1/health/workouts?start_date=2026-12-06&end_date=2026-12-06",
+                    headers=read_hdr,
+                )
+            ).json()
+            assert len(wk_list["workouts"]) == 1
+            assert "t_sec" not in wk_list["workouts"][0]
+            assert len(wk_list["workouts"][0]["route_points"]) == 2
+            assert wk_list["workouts"][0]["route_trimmed_meters"] == 200
+
+            # Sleep default omits stages; include_stages=true returns all 250 stages.
+            slp_default = (
+                await client.get(
+                    "/v1/health/sleep?start_date=2026-12-06&end_date=2026-12-06",
+                    headers=read_hdr,
+                )
+            ).json()
+            assert "stages" not in slp_default["sessions"][0]
+            slp_full = (
+                await client.get(
+                    "/v1/health/sleep?start_date=2026-12-06&end_date=2026-12-06&include_stages=true",
+                    headers=read_hdr,
+                )
+            ).json()
+            assert len(slp_full["sessions"][0]["stages"]) == 250
+
+            # Intraday HR at 15m default (2 buckets: 08:00 with 15 pts, 08:15 with 1 pt) and 1m skipping nulls.
+            hr_15m = (
+                await client.get(
+                    "/v1/health/intraday?date=2026-12-06&metric=hr",
+                    headers=read_hdr,
+                )
+            ).json()
+            assert hr_15m["found"] is True
+            assert hr_15m["resolution"] == "15m"
+            assert len(hr_15m["points"]) == 2
+            assert hr_15m["points"][0] == {
+                "t": "08:00",
+                "minute_offset": 480,
+                "avg": 67.0,
+                "min": 60,
+                "max": 74,
+                "count": 15,
+            }
+            assert hr_15m["points"][1]["avg"] == 100.0
+
+            hr_1m = (
+                await client.get(
+                    "/v1/health/intraday?date=2026-12-06&metric=hr&resolution=1m",
+                    headers=read_hdr,
+                )
+            ).json()
+            assert len(hr_1m["points"]) == 16
+            assert hr_1m["points"][0] == [480, 60]
+            assert hr_1m["points"][-1] == [500, 100]
+
+            # Intraday steps sums buckets (5m: 08:00 = 10+20+30+40=100, 08:05 = 50) honoring offset_min=480.
+            st_5m = (
+                await client.get(
+                    "/v1/health/intraday?date=2026-12-06&metric=steps&resolution=5m",
+                    headers=read_hdr,
+                )
+            ).json()
+            assert st_5m["summary"]["total"] == 150
+            assert st_5m["points"] == [
+                {"t": "08:00", "minute_offset": 480, "sum": 100, "count": 4},
+                {"t": "08:05", "minute_offset": 485, "sum": 50, "count": 1},
+            ]
+
+            # Missing intraday date returns found=False cleanly.
+            missing_day = (
+                await client.get(
+                    "/v1/health/intraday?date=2026-12-01&metric=spo2",
+                    headers=read_hdr,
+                )
+            ).json()
+            assert missing_day["found"] is False
+            assert missing_day["points"] == []
+
+            # Workout series default max_points=360 downsamples 720 -> 360; max_points=3600 keeps all 720.
+            ws_compact = (
+                await client.get(
+                    "/v1/health/workouts/local:summary:99/series",
+                    headers=read_hdr,
+                )
+            ).json()
+            assert ws_compact["found"] is True
+            assert ws_compact["downsampled"] is True
+            assert ws_compact["original_point_count"] == 720
+            assert ws_compact["point_count"] == 360
+            assert ws_compact["t_sec"][0] == 0
+            assert ws_compact["t_sec"][-1] == 719 * 5
+            assert ws_compact["channels"] == ["hr", "altitude_m"]
+
+            ws_full = (
+                await client.get(
+                    "/v1/health/workouts/local:summary:99/series?max_points=3600",
+                    headers=read_hdr,
+                )
+            ).json()
+            assert ws_full["downsampled"] is False
+            assert ws_full["point_count"] == 720
+            assert len(ws_full["hr"]) == 720
+
+            # MCP parity for get_intraday_series and get_workout_series.
+            mcp_intr = await client.post(
+                "/mcp",
+                headers=mcp_hdr,
+                json={
+                    "jsonrpc": "2.0",
+                    "id": 10,
+                    "method": "tools/call",
+                    "params": {
+                        "name": "get_intraday_series",
+                        "arguments": {"date": "2026-12-06", "metric": "steps", "resolution": "5m"},
+                    },
+                },
+            )
+            assert mcp_intr.status_code == 200
+            assert json.loads(mcp_intr.json()["result"]["content"][0]["text"])["points"] == st_5m["points"]
+
+            mcp_ws = await client.post(
+                "/mcp",
+                headers=mcp_hdr,
+                json={
+                    "jsonrpc": "2.0",
+                    "id": 11,
+                    "method": "tools/call",
+                    "params": {
+                        "name": "get_workout_series",
+                        "arguments": {"record_key": "local:summary:99", "max_points": 120},
+                    },
+                },
+            )
+            assert mcp_ws.status_code == 200
+            mcp_ws_body = json.loads(mcp_ws.json()["result"]["content"][0]["text"])
+            assert mcp_ws_body["point_count"] == 120
+
+            # Cross-account isolation on workout_series & intraday_series.
+            reg2 = (await client.post("/v1/auth/register", json={})).json()
+            other_hdr = {"Authorization": f"Bearer {reg2['mcp_token']}"}
+            assert (
+                await client.get(
+                    "/v1/health/workouts/local:summary:99/series",
+                    headers=other_hdr,
+                )
+            ).json()["found"] is False
+            assert (
+                await client.get(
+                    "/v1/health/intraday?date=2026-12-06&metric=hr",
+                    headers=other_hdr,
+                )
+            ).json()["found"] is False
+
 
 

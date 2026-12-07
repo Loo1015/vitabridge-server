@@ -435,7 +435,9 @@
                   "sleep_session",
                   "body_composition",
                   "exercise_session",
-                  "vital_point"
+                  "vital_point",
+                  "intraday_series",
+                  "workout_series"
                 ],
                 "type": "string"
               },
@@ -583,7 +585,9 @@
               "sleep_session",
               "body_composition",
               "exercise_session",
-              "vital_point"
+              "vital_point",
+              "intraday_series",
+              "workout_series"
             ],
             "title": "Record Type",
             "type": "string"
@@ -2083,6 +2087,91 @@
         ]
       }
     },
+    "/v1/health/intraday": {
+      "get": {
+        "operationId": "rest_intraday_v1_health_intraday_get",
+        "parameters": [
+          {
+            "description": "Local calendar date (YYYY-MM-DD)",
+            "in": "query",
+            "name": "date",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Local calendar date (YYYY-MM-DD)",
+              "title": "Date"
+            }
+          },
+          {
+            "in": "query",
+            "name": "metric",
+            "required": false,
+            "schema": {
+              "default": "hr",
+              "enum": [
+                "hr",
+                "steps",
+                "stress",
+                "spo2"
+              ],
+              "title": "Metric",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "resolution",
+            "required": false,
+            "schema": {
+              "default": "15m",
+              "enum": [
+                "1h",
+                "15m",
+                "5m",
+                "1m"
+              ],
+              "title": "Resolution",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Rest Intraday V1 Health Intraday Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Rest Intraday",
+        "tags": [
+          "health-read"
+        ]
+      }
+    },
     "/v1/health/overview": {
       "get": {
         "operationId": "rest_overview_v1_health_overview_get",
@@ -2233,6 +2322,16 @@
             "schema": {
               "default": true,
               "title": "Include Naps",
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "include_stages",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Include Stages",
               "type": "boolean"
             }
           },
@@ -2508,6 +2607,62 @@
           }
         },
         "summary": "Rest Workouts",
+        "tags": [
+          "health-read"
+        ]
+      }
+    },
+    "/v1/health/workouts/{record_key}/series": {
+      "get": {
+        "operationId": "rest_workout_series_v1_health_workouts__record_key__series_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "record_key",
+            "required": true,
+            "schema": {
+              "title": "Record Key",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "max_points",
+            "required": false,
+            "schema": {
+              "default": 360,
+              "maximum": 3600,
+              "minimum": 1,
+              "title": "Max Points",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Rest Workout Series V1 Health Workouts  Record Key  Series Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Rest Workout Series",
         "tags": [
           "health-read"
         ]
