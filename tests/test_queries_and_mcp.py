@@ -364,3 +364,66 @@ async def test_validation_error_never_logs_request_body_or_secret(tmp_path: Path
             assert secret_marker not in caplog.text
             assert reg["access_token"] not in caplog.text
 
+
+async def test_overview_summary_includes_hrv_spo2_stress_and_kcal(tmp_path: Path):
+    app = create_app(_settings(tmp_path))
+    async with app.router.lifespan_context(app):
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            reg = (await client.post("/v1/auth/register", json={"timezone": "Asia/Shanghai"})).json()
+            access, mcp_tok = reg["access_token"], reg["mcp_token"]
+            res = await client.post(
+                "/v1/ingest",
+                headers={"Authorization": f"Bearer {access}"},
+                json={
+                    "delivery_id": "hrv-ov-1",
+                    "mode": "live",
+                    "records": [
+                        {
+                            "record_type": "daily_summary",
+                            "record_key": "2026-12-05",
+                            "local_date": "2026-12-05",
+                            "recorded_at": "2026-12-05T23:59:00+08:00",
+                            "payload": {
+                                "steps": 8000,
+                                "resting_hr": 54,
+                                "hrv_rmssd_ms": 50.0,
+                                "spo2_avg": 97.5,
+                                "stress_avg": 30,
+                                "active_kcal": 400,
+                                "total_kcal": 2100,
+                            },
+                        },
+                        {
+                            "record_type": "daily_summary",
+                            "record_key": "2026-12-06",
+                            "local_date": "2026-12-06",
+                            "recorded_at": "2026-12-06T23:59:00+08:00",
+                            "payload": {
+                                "steps": 10000,
+                                "resting_hr": 52,
+                                "hrv_rmssd_ms": 62.0,
+                                "spo2_avg": 98.5,
+                                "stress_avg": 36,
+                                "active_kcal": 600,
+                                "total_kcal": 2300,
+                            },
+                        },
+                    ],
+                },
+            )
+            assert res.status_code == 200
+            ov = (
+                await client.get(
+                    "/v1/health/overview?start_date=2026-12-05&end_date=2026-12-06",
+                    headers={"Authorization": f"Bearer {mcp_tok}"},
+                )
+            ).json()
+            s = ov["summary"]
+            assert s["avg_hrv_rmssd_ms"] == 56.0
+            assert s["latest_hrv_rmssd_ms"] == 62.0
+            assert s["avg_spo2"] == 98.0
+            assert s["avg_stress"] == 33.0
+            assert s["avg_active_kcal"] == 500.0
+            assert s["avg_total_kcal"] == 2200.0
+
+

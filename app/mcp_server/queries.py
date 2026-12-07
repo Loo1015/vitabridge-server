@@ -277,6 +277,11 @@ async def get_health_overview(
     nap_minutes_by_bucket: dict[str, float] = defaultdict(float)
     all_steps: list[float] = []
     all_rhr: list[float] = []
+    all_hrv: list[tuple[str, int, float]] = []
+    all_spo2: list[float] = []
+    all_stress: list[float] = []
+    all_active_kcal: list[float] = []
+    all_total_kcal: list[float] = []
     all_sleep_min: list[float] = []
     all_weights: list[tuple[int, float, float | None]] = []
     total_workouts = 0
@@ -307,6 +312,16 @@ async def get_health_overview(
                         all_steps.append(v)
                     elif fld == "resting_hr":
                         all_rhr.append(v)
+                    elif fld == "hrv_rmssd_ms":
+                        all_hrv.append((row.local_date, row.recorded_at, v))
+                    elif fld == "spo2_avg":
+                        all_spo2.append(v)
+                    elif fld == "stress_avg":
+                        all_stress.append(v)
+                    elif fld == "active_kcal":
+                        all_active_kcal.append(v)
+                    elif fld == "total_kcal":
+                        all_total_kcal.append(v)
         elif row.record_type == "sleep_session":
             total_m = _num(p.get("total_sleep_minutes"))
             is_nap = bool(p.get("is_nap", False))
@@ -363,6 +378,8 @@ async def get_health_overview(
         }
         series.append({k: v for k, v in entry.items() if v is not None})
 
+    all_hrv.sort(key=lambda t: (t[0], t[1]))
+    all_hrv_vals = [t[2] for t in all_hrv]
     all_weights.sort(key=lambda t: t[0])
     latest_weight = all_weights[-1] if all_weights else None
     weight_delta = (
@@ -374,6 +391,12 @@ async def get_health_overview(
         "buckets_with_data": len(series),
         "avg_daily_steps": _avg(all_steps, 0),
         "avg_resting_hr": _avg(all_rhr, 1),
+        "avg_hrv_rmssd_ms": _avg(all_hrv_vals, 1),
+        "latest_hrv_rmssd_ms": round(all_hrv[-1][2], 1) if all_hrv else None,
+        "avg_spo2": _avg(all_spo2, 1),
+        "avg_stress": _avg(all_stress, 1),
+        "avg_active_kcal": _avg(all_active_kcal, 0),
+        "avg_total_kcal": _avg(all_total_kcal, 0),
         "avg_sleep_minutes": _avg(all_sleep_min, 0),
         "latest_weight_kg": round(latest_weight[1], 2) if latest_weight else None,
         "latest_body_fat_percent": (
