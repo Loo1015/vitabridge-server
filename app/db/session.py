@@ -74,6 +74,7 @@ class Database:
             await conn.run_sync(Base.metadata.create_all)
             if conn.dialect.name == "sqlite":
                 await _migrate_sqlite_accounts_columns(conn)
+                await _migrate_sqlite_mcp_tokens_columns(conn)
 
     async def close(self) -> None:
         await self.engine.dispose()
@@ -95,3 +96,12 @@ async def _migrate_sqlite_accounts_columns(conn: Any) -> None:
     await conn.execute(
         text("CREATE UNIQUE INDEX IF NOT EXISTS ix_accounts_email_hash ON accounts (email_hash)")
     )
+
+
+async def _migrate_sqlite_mcp_tokens_columns(conn: Any) -> None:
+    rows = (await conn.execute(text("PRAGMA table_info(mcp_tokens)"))).all()
+    existing = {row[1] for row in rows}
+    if "label" not in existing:
+        await conn.execute(
+            text("ALTER TABLE mcp_tokens ADD COLUMN label VARCHAR(80) NOT NULL DEFAULT 'Default'")
+        )

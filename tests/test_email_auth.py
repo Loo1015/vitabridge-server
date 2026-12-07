@@ -603,3 +603,122 @@ async def test_open_registration_protections_subnet_daily_quota_capacity_and_dom
             assert r_full.status_code == 503
             assert r_full.json()["code"] == "registration_capacity_reached"
             assert len(mailer.sent) == sent_before
+
+
+async def test_multi_mcp_api_keys_lifecycle_isolation_limit_and_migration(
+    tmp_path: Path,
+) -> None:
+    db_file = tmp_path / "legacy_keys.db"
+    # Simulate a pre-label mcp_tokens table (like existing SQLite DBs before upgrade).
+    con = sqlite3.connect(db_file)
+    try:
+        con.execute(
+            """
+            CREATE TABLE mcp_tokens (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                account_id VARCHAR(64) NOT NULL,
+                token_prefix VARCHAR(24) NOT NULL,
+                token_hash VARCHAR(64) NOT NULL UNIQUE,
+                last_used_at BIGINT,
+                revoked_at BIGINT,
+                created_at BIGINT NOT NULL
+            )
+            """
+        )
+        con.commit()
+    finally:
+        con.close()
+
+    mailer = ConsoleMailer(log_code=False)
+    settings = Settings(
+        database_url=f"sqlite+aiosqlite:///{db_file.as_posix()}",
+        jwt_secret="test-jwt-secret-0123456789abcdef0123456789",
+        data_encryption_key=secrets.token_hex(32),
+        public_base_url="https://api.example.com",
+        auth_rate_limit_per_minute=200,
+        max_mcp_tokens_per_account=3,
+        mail_provider="console",
+    )
+    app = create_app(settings, mailer=mailer)
+
+    async def register_user(client: AsyncClient, email: str) -> dict:
+        s_resp = await client.post(
+            "/v1/auth/email/send-code",
+            json={"email": email, "purpose": "register"},
+        )
+        assert s_resp.status_code == 200
+        code = mailer.sent[-1].code
+        r_resp = await client.post(
+            "/v1/auth/email/register",
+            json={"email": email, "code": code, "password": "strong-password-123"},
+        )
+        assert r_resp.status_code == 201
+        return r_resp.json()
+
+    async with app.router.lifespan_context(app):
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            alice = await register_user(client, "alice@example.org")
+            bob = await register_user(client, "bob@example.org")
+            alice_sync = {"Authorization": f"Bearer {alice['access_token']}"}
+            bob_sync = {"Authorization": f"Bearer {bob['access_token']}"}
+
+            # Initial auto-issued Default key works.
+            k1 = alice["mcp_token"]
+            assert (await client.get("/v1/health/overview", headers={"Authorization": f"Bearer {k1}"})).status_code == 200
+
+            # Create two additional named keys (total 3 == max_mcp_tokens_per_account).
+            c2 = await client.post("/v1/mcp/tokens", headers=alice_sync, json={"label": "Mac OpenClaw"})
+            assert c2.status_code == 201
+            k2_body = c2.json()
+            assert k2_body["label"] == "Mac OpenClaw"
+            assert k2_body["mcp_token"].startswith("vb_mcp_")
+
+            c3 = await client.post("/v1/mcp/tokens", headers=alice_sync, json={"label": "Cloud Muse"})
+            assert c3.status_code == 201
+            k3_body = c3.json()
+
+            # 4th active key hits limit 409 without revoking earlier keys.
+            c4 = await client.post("/v1/mcp/tokens", headers=alice_sync, json={"label": "Extra"})
+            assert c4.status_code == 409
+            assert c4.json()["code"] == "mcp_token_limit_reached"
+
+            # All 3 keys work simultaneously.
+            for tok in (k1, k2_body["mcp_token"], k3_body["mcp_token"]):
+                resp = await client.get("/v1/health/devices", headers={"Authorization": f"Bearer {tok}"})
+                assert resp.status_code == 200
+
+            # List returns metadata only (no plaintext mcp_token!).
+            listed = (await client.get("/v1/mcp/tokens", headers=alice_sync)).json()
+            assert listed["active_count"] == 3
+            assert listed["max_tokens"] == 3
+            assert all("mcp_token" not in item for item in listed["tokens"])
+            assert {item["label"] for item in listed["tokens"]} == {"Default", "Mac OpenClaw", "Cloud Muse"}
+
+            # Credentials endpoint reports additive active_token_count.
+            creds = (await client.get("/v1/mcp/credentials", headers=alice_sync)).json()
+            assert creds["active_token_count"] == 3
+
+            # Cross-account isolation: Bob cannot revoke Alice's key.
+            cross = await client.delete(f"/v1/mcp/tokens/{k2_body['id']}", headers=bob_sync)
+            assert cross.status_code == 404
+
+            # Alice revokes only k2: k2 fails with 401, k1 & k3 remain valid!
+            rev = await client.delete(f"/v1/mcp/tokens/{k2_body['id']}", headers=alice_sync)
+            assert rev.status_code == 200
+            assert rev.json()["revoked_id"] == k2_body["id"]
+            assert (
+                await client.get("/v1/health/devices", headers={"Authorization": f"Bearer {k2_body['mcp_token']}"})
+            ).status_code == 401
+            assert (await client.get("/v1/health/devices", headers={"Authorization": f"Bearer {k1}"})).status_code == 200
+            assert (
+                await client.get("/v1/health/devices", headers={"Authorization": f"Bearer {k3_body['mcp_token']}"})
+            ).status_code == 200
+
+            # Slot freed: Alice can issue a new key again.
+            c_new = await client.post("/v1/mcp/tokens", headers=alice_sync, json={"label": "  New Agent  "})
+            assert c_new.status_code == 201
+            assert c_new.json()["label"] == "New Agent"
+
+            # Double-revoke returns 404.
+            rev_again = await client.delete(f"/v1/mcp/tokens/{k2_body['id']}", headers=alice_sync)
+            assert rev_again.status_code == 404

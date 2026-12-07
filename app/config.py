@@ -74,6 +74,7 @@ class Settings(BaseSettings):
     max_ingest_bytes: int = Field(default=1_048_576, ge=4096, le=10_485_760)
     max_ingest_items: int = Field(default=500, ge=1, le=2000)
     max_records_per_account: int = Field(default=50_000, ge=10, le=500_000)
+    max_mcp_tokens_per_account: int = Field(default=10, ge=1, le=50)
 
     allow_query_token: bool = False
     mcp_allowed_hosts: str = ""

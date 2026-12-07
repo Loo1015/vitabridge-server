@@ -311,6 +311,7 @@ class McpCredentialsResponse(BaseModel):
     available_to: str | None
     email_masked: str | None = None
     auth_mode: str = "anonymous"
+    active_token_count: int = 0
 
 
 class RotateMcpResponse(BaseModel):
@@ -319,6 +320,49 @@ class RotateMcpResponse(BaseModel):
     mcp_url: str
     rest_base_url: str
     rest_guide_url: str
+
+
+class McpTokenItem(BaseModel):
+    id: int
+    label: str
+    token_prefix: str
+    created_at: str
+    last_used_at: str | None
+
+
+class McpTokenListResponse(BaseModel):
+    tokens: list[McpTokenItem]
+    active_count: int
+    max_tokens: int
+    mcp_url: str
+    rest_base_url: str
+    rest_guide_url: str
+
+
+class CreateMcpTokenRequest(BaseModel):
+    label: str = Field(default="Agent", max_length=80)
+
+    @field_validator("label")
+    @classmethod
+    def clean_label(cls, v: str) -> str:
+        cleaned = " ".join((v or "").split()).strip()
+        return (cleaned or "Agent")[:80]
+
+
+class CreateMcpTokenResponse(BaseModel):
+    id: int
+    label: str
+    mcp_token: str
+    mcp_token_prefix: str
+    created_at: str
+    mcp_url: str
+    rest_base_url: str
+    rest_guide_url: str
+
+
+class RevokeMcpTokenResponse(BaseModel):
+    status: str = "ok"
+    revoked_id: int
 
 
 def _require_email_auth_enabled(runtime: AppRuntime) -> None:
@@ -1147,6 +1191,17 @@ async def get_mcp_credentials(
         )
     ).one()
 
+    active_token_count = int(
+        (
+            await session.scalar(
+                select(func.count(McpToken.id)).where(
+                    McpToken.account_id == principal.account_id,
+                    McpToken.revoked_at.is_(None),
+                )
+            )
+        )
+        or 0
+    )
     base = _base_url(request, runtime)
     return McpCredentialsResponse(
         account_id=principal.account_id,
@@ -1164,7 +1219,135 @@ async def get_mcp_credentials(
         available_to=bounds[2],
         email_masked=email_masked,
         auth_mode=auth_mode,
+        active_token_count=active_token_count,
     )
+
+
+@router.get("/mcp/tokens", response_model=McpTokenListResponse)
+async def list_mcp_tokens(
+    request: Request,
+    principal: SyncPrincipal = Depends(require_sync_principal),
+    runtime: AppRuntime = Depends(get_runtime),
+    session: AsyncSession = Depends(get_db_session),
+) -> McpTokenListResponse:
+    """Lists active read-only API keys (prefixes & metadata only; plaintext is never stored)."""
+    rows = (
+        await session.scalars(
+            select(McpToken)
+            .where(McpToken.account_id == principal.account_id, McpToken.revoked_at.is_(None))
+            .order_by(McpToken.id.desc())
+        )
+    ).all()
+    base = _base_url(request, runtime)
+    items = [
+        McpTokenItem(
+            id=row.id,
+            label=row.label or "Default",
+            token_prefix=row.token_prefix,
+            created_at=_iso_utc(row.created_at) or "",
+            last_used_at=_iso_utc(row.last_used_at),
+        )
+        for row in rows
+    ]
+    return McpTokenListResponse(
+        tokens=items,
+        active_count=len(items),
+        max_tokens=runtime.settings.max_mcp_tokens_per_account,
+        mcp_url=f"{base}/mcp",
+        rest_base_url=f"{base}/v1/health",
+        rest_guide_url=f"{base}/v1/health/guide",
+    )
+
+
+@router.post(
+    "/mcp/tokens",
+    response_model=CreateMcpTokenResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+async def create_mcp_token(
+    request: Request,
+    body: CreateMcpTokenRequest | None = None,
+    principal: SyncPrincipal = Depends(require_sync_principal),
+    runtime: AppRuntime = Depends(get_runtime),
+    session: AsyncSession = Depends(get_db_session),
+) -> CreateMcpTokenResponse:
+    """Issues an additional read-only API key without revoking existing keys."""
+    max_tokens = runtime.settings.max_mcp_tokens_per_account
+    active_count = int(
+        (
+            await session.scalar(
+                select(func.count(McpToken.id)).where(
+                    McpToken.account_id == principal.account_id,
+                    McpToken.revoked_at.is_(None),
+                )
+            )
+        )
+        or 0
+    )
+    if active_count >= max_tokens:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail={
+                "code": "mcp_token_limit_reached",
+                "detail": f"Active API key limit ({max_tokens}) reached. Revoke an unused key first.",
+            },
+        )
+    ts = now_ms()
+    label = body.label if body is not None else "Agent"
+    new_raw, new_prefix = generate_mcp_token()
+    row = McpToken(
+        account_id=principal.account_id,
+        label=label,
+        token_prefix=new_prefix,
+        token_hash=sha256_hex(new_raw),
+        last_used_at=None,
+        revoked_at=None,
+        created_at=ts,
+    )
+    session.add(row)
+    await session.commit()
+    await session.refresh(row)
+
+    base = _base_url(request, runtime)
+    return CreateMcpTokenResponse(
+        id=row.id,
+        label=row.label,
+        mcp_token=new_raw,
+        mcp_token_prefix=new_prefix,
+        created_at=_iso_utc(row.created_at) or "",
+        mcp_url=f"{base}/mcp",
+        rest_base_url=f"{base}/v1/health",
+        rest_guide_url=f"{base}/v1/health/guide",
+    )
+
+
+@router.delete("/mcp/tokens/{token_id}", response_model=RevokeMcpTokenResponse)
+async def revoke_mcp_token(
+    token_id: int,
+    principal: SyncPrincipal = Depends(require_sync_principal),
+    session: AsyncSession = Depends(get_db_session),
+) -> RevokeMcpTokenResponse:
+    """Revokes a single read-only API key owned by the authenticated account."""
+    ts = now_ms()
+    res = await session.execute(
+        update(McpToken)
+        .where(
+            McpToken.id == token_id,
+            McpToken.account_id == principal.account_id,
+            McpToken.revoked_at.is_(None),
+        )
+        .values(revoked_at=ts)
+    )
+    await session.commit()
+    if int(res.rowcount or 0) == 0:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail={
+                "code": "mcp_token_not_found",
+                "detail": "API key not found or already revoked.",
+            },
+        )
+    return RevokeMcpTokenResponse(status="ok", revoked_id=token_id)
 
 
 @router.post("/mcp/credentials/rotate", response_model=RotateMcpResponse)

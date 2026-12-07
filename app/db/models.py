@@ -96,6 +96,7 @@ class McpToken(Base):
     account_id: Mapped[str] = mapped_column(
         String(64), ForeignKey("accounts.id", ondelete="CASCADE"), nullable=False, index=True
     )
+    label: Mapped[str] = mapped_column(String(80), nullable=False, default="Default")
     token_prefix: Mapped[str] = mapped_column(String(24), nullable=False)
     token_hash: Mapped[str] = mapped_column(String(64), nullable=False, unique=True)
     last_used_at: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
