@@ -6,7 +6,8 @@
 </p>
 
 <p align="center">
-  <a href="pyproject.toml"><img src="https://img.shields.io/badge/Python-3.12%2B-0EA5E9.svg?style=flat-square" alt="Python 3.12+" /></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-0EA5E9.svg?style=flat-square" alt="License: MIT" /></a>
+  <a href="pyproject.toml"><img src="https://img.shields.io/badge/Python-3.12%2B-0284C7.svg?style=flat-square" alt="Python 3.12+" /></a>
   <a href="#mcp-工具与-api-接口"><img src="https://img.shields.io/badge/MCP_Server-9_Tools-0284C7.svg?style=flat-square" alt="MCP Server: 9 Tools" /></a>
   <a href="#隐私与安全边界"><img src="https://img.shields.io/badge/Storage-SQLite_WAL_%C2%B7_AES--256--GCM-16A34A.svg?style=flat-square" alt="Storage: SQLite WAL · AES-256-GCM" /></a>
   <a href="https://github.com/Loo1015/VitaBridge"><img src="https://img.shields.io/badge/Companion-VitaBridge_v0.1.0-475569.svg?style=flat-square" alt="Companion: VitaBridge v0.1.0" /></a>
@@ -30,9 +31,9 @@
 
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="assets/readme/architecture-dark.svg" />
-    <source media="(prefers-color-scheme: light)" srcset="assets/readme/architecture-light.svg" />
-    <img src="assets/readme/architecture-light.svg" alt="vitabridge-server 数据流架构：VitaBridge App 携带 Sync JWT 经 gzip 写入 /v1/ingest → Nginx TLS 反代与入库过滤 → 可选 AES-256-GCM 静态加密与 SQLite WAL 30 天滚动缓存 → AI 助理凭只读 vb_mcp_* 密钥访问 /mcp（9 个工具）与 /v1/health/* REST API" width="100%" />
+    <source media="(prefers-color-scheme: dark)" srcset="assets/readme/architecture-zh-dark.svg" />
+    <source media="(prefers-color-scheme: light)" srcset="assets/readme/architecture-zh-light.svg" />
+    <img src="assets/readme/architecture-zh-light.svg" alt="vitabridge-server 数据流架构：VitaBridge App 携带 Sync JWT 经 gzip 写入 /v1/ingest → Nginx TLS 反代与入库过滤 → 可选 AES-256-GCM 静态加密与 SQLite WAL 30 天滚动缓存 → AI 助理凭只读 vb_mcp_* 密钥访问 /mcp（9 个工具）与 /v1/health/* REST API" width="100%" />
   </picture>
 </p>
 
@@ -291,6 +292,7 @@ uv run python scripts/export_openapi.py
 
 ---
 
-## 相关项目
+## 相关项目与开源协议
 
 - **[VitaBridge](https://github.com/Loo1015/VitaBridge)** — Android 穿戴与体脂秤伴侣 App（基于 Gadgetbridge，AGPLv3）
+- 本仓库采用 [MIT License](LICENSE) 开源。

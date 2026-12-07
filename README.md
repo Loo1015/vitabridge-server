@@ -6,7 +6,8 @@
 </p>
 
 <p align="center">
-  <a href="pyproject.toml"><img src="https://img.shields.io/badge/Python-3.12%2B-0EA5E9.svg?style=flat-square" alt="Python 3.12+" /></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-0EA5E9.svg?style=flat-square" alt="License: MIT" /></a>
+  <a href="pyproject.toml"><img src="https://img.shields.io/badge/Python-3.12%2B-0284C7.svg?style=flat-square" alt="Python 3.12+" /></a>
   <a href="#mcp-tools--api-reference"><img src="https://img.shields.io/badge/MCP_Server-9_Tools-0284C7.svg?style=flat-square" alt="MCP Server: 9 Tools" /></a>
   <a href="#security--privacy-model"><img src="https://img.shields.io/badge/Storage-SQLite_WAL_%C2%B7_AES--256--GCM-16A34A.svg?style=flat-square" alt="Storage: SQLite WAL · AES-256-GCM" /></a>
   <a href="https://github.com/Loo1015/VitaBridge"><img src="https://img.shields.io/badge/Companion-VitaBridge_v0.1.0-475569.svg?style=flat-square" alt="Companion: VitaBridge v0.1.0" /></a>
@@ -293,6 +294,7 @@ Issues and PRs are welcome:
 
 ---
 
-## Related
+## Related & License
 
 - **[VitaBridge](https://github.com/Loo1015/VitaBridge)** — Open-source Android wearable & smart-scale companion app (based on Gadgetbridge, AGPLv3)
+- Licensed under the [MIT License](LICENSE).
