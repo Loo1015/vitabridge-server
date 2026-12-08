@@ -163,7 +163,7 @@ sudo certbot renew --dry-run
 
 ### 1. 在 VitaBridge App 切换自托管节点
 
-打开 App → **「设置 → VitaBridge 云端账号」** → 展开 **「高级：自托管服务器」** → 填入 `https://api.your-domain.com` 并注册登录。登录完成后，App 会自动同步近 30 天摘要，并生成可直接复制的只读 `vb_mcp_*` 密钥与一句话接入指令。
+打开 App → **「设置 → 导出与推送」** → 展开 **「高级：自托管服务器」**（在 **「云端账号」** 与登录/注册页内也可展开）→ 填入 `https://api.your-domain.com` 并注册登录。登录完成后，App 会自动同步近 30 天摘要，并生成可直接复制的只读 `vb_mcp_*` 密钥与一句话接入指令。
 
 ### 2. 远程 MCP 客户端配置（Streamable HTTP）
 

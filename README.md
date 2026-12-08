@@ -165,7 +165,7 @@ sudo certbot renew --dry-run
 
 ### 1. Point VitaBridge App to Your Server
 
-Open the app → **Settings → VitaBridge cloud account** → **Advanced: self-hosted server** → enter `https://api.your-domain.com`, then sign up or sign in. The app automatically uploads your recent 30-day summaries and gives you a read-only `vb_mcp_*` key plus a one-sentence setup prompt.
+Open the app → **Settings → Export & push** → **Advanced: self-hosted server** (also available inside **Cloud account** and the sign-in screen) → enter `https://api.your-domain.com`, then sign up or sign in. The app automatically uploads your recent 30-day summaries and gives you a read-only `vb_mcp_*` key plus a one-sentence setup prompt.
 
 ### 2. Remote MCP Client Configuration (Streamable HTTP)
 
