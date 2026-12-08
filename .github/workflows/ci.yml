@@ -3,8 +3,23 @@ name: CI
 on:
   push:
     branches: ["main"]
+    # Keep contracts/** tracked so OpenAPI snapshot & golden checks always run.
+    # If Branch Protection required checks are enabled later, switch to paths-filter + gate job.
+    paths-ignore:
+      - '*.md'
+      - 'docs/**'
+      - 'assets/readme/**'
+      - 'LICENSE*'
+      - '.gitignore'
   pull_request:
     branches: ["main"]
+    paths-ignore:
+      - '*.md'
+      - 'docs/**'
+      - 'assets/readme/**'
+      - 'LICENSE*'
+      - '.gitignore'
+  workflow_dispatch:
 
 permissions:
   contents: read
