@@ -121,12 +121,12 @@ server {
 
     location ~ ^/admin(/|$) {
         error_log /var/log/nginx/vitabridge-error.log crit;
-        # The maintenance pages only read data and have no request body.
-        proxy_pass_request_body off;
+        # Maintainer dashboard serves HTML pages, CSV export, and small form POSTs
+        # (POST /admin/maintenance, POST /admin/capacity).
+        client_max_body_size 16k;
         proxy_pass http://127.0.0.1:8000;
         proxy_http_version 1.1;
         proxy_set_header Connection "";
-        proxy_set_header Content-Length "";
         proxy_set_header Host $host;
         proxy_set_header Authorization $http_authorization;
         proxy_set_header X-Real-IP $remote_addr;

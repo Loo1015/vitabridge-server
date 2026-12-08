@@ -141,3 +141,49 @@ def test_maintenance_mode_blocks_ingest_and_registration_and_toggles_via_admin(t
         )
         assert res_off.status_code == 303
         assert client.get("/v1/auth/capabilities").json()["maintenance_mode"] is False
+
+
+def test_admin_live_capacity_override_and_waitlist_csv(tmp_path):
+    auth = ("admin", "a" * 36)
+    with _make_client(tmp_path, max_total_accounts=1, max_daily_new_accounts=1) as client:
+        reg1 = client.post("/v1/auth/register", json={"timezone": "UTC"})
+        assert reg1.status_code == 201
+        account_id = reg1.json()["account_id"]
+        assert client.get("/v1/auth/capabilities").json()["registration_full"] is True
+
+        # Waitlist signup + CSV export
+        assert (
+            client.post("/v1/auth/waitlist", json={"email": "first@example.com", "locale": "zh-CN"}).status_code
+            == 200
+        )
+        assert (
+            client.post("/v1/auth/waitlist", json={"email": "second@example.com", "locale": "en"}).status_code
+            == 200
+        )
+        csv_res = client.get("https://testserver/admin/waitlist.csv", auth=auth)
+        assert csv_res.status_code == 200
+        assert "text/csv" in csv_res.headers["content-type"]
+        assert 'filename="vitabridge-waitlist.csv"' in csv_res.headers["content-disposition"]
+        assert csv_res.headers["cache-control"] == "no-store, private"
+        lines = [line.strip() for line in csv_res.text.splitlines() if line.strip()]
+        assert lines[0] == "id,email,locale,signed_up_utc"
+        assert "first@example.com" in lines[1]
+        assert "second@example.com" in lines[2]
+
+        # Raise capacity live via /admin/capacity (no restart)
+        cap_res = client.post(
+            "https://testserver/admin/capacity",
+            data={"max_total_accounts": "5", "max_daily_new_accounts": "5"},
+            auth=auth,
+            follow_redirects=False,
+        )
+        assert cap_res.status_code == 303
+        assert client.get("/v1/auth/capabilities").json()["registration_full"] is False
+        assert client.post("/v1/auth/register", json={"timezone": "UTC"}).status_code == 201
+
+        # Verify overview shows updated caps & anonymized storage table without leaking account_id
+        overview = client.get("https://testserver/admin", auth=auth)
+        assert overview.status_code == 200
+        assert "2 / 5" in overview.text
+        assert "Top storage accounts (anonymized)" in overview.text
+        assert account_id not in overview.text

@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import csv
+import io
 from datetime import UTC, datetime
 from html import escape
 from secrets import compare_digest
@@ -8,7 +10,7 @@ from urllib.parse import urlencode
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Form, HTTPException, Query, Request
-from fastapi.responses import HTMLResponse, RedirectResponse
+from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from fastapi.security import HTTPBasic
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -112,22 +114,61 @@ def facts(entries: dict[str, object]) -> str:
     )
 
 
+def _format_bytes(num_bytes: int) -> str:
+    if num_bytes < 1024:
+        return f"{num_bytes} B"
+    if num_bytes < 1024 * 1024:
+        return f"{num_bytes / 1024:.1f} KiB"
+    return f"{num_bytes / (1024 * 1024):.2f} MiB"
+
+
+def _csv_safe(value: str) -> str:
+    if value and value[0] in ("=", "+", "-", "@", "\t", "\r"):
+        return "'" + value
+    return value
+
+
+def _decrypt_waitlist_email(entry: WaitlistEntry, runtime: AppRuntime) -> str:
+    if not entry.email_encrypted:
+        return "(encrypted)"
+    if runtime.cipher.enabled and entry.email_encrypted.startswith("enc:v1:"):
+        try:
+            return runtime.cipher.decrypt_text(
+                entry.email_encrypted, aad=email_aad(f"waitlist:{entry.email_hash}")
+            )
+        except Exception:
+            return "(decrypt failed)"
+    return entry.email_encrypted
+
+
 @router.get("", response_class=HTMLResponse)
 async def overview(
     session: AsyncSession = Depends(get_db_session),
     runtime: AppRuntime = Depends(get_runtime),
 ) -> HTMLResponse:
     ts = now_ms()
-    account_count, new_accounts = (
+    now_dt = datetime.fromtimestamp(ts / 1000, UTC)
+    day_start_ms = int(datetime(now_dt.year, now_dt.month, now_dt.day, tzinfo=UTC).timestamp() * 1000)
+    account_count, new_accounts, today_accounts = (
         await session.execute(
             select(
                 func.count(Account.id),
                 func.count(Account.id).filter(Account.created_at >= ts - DAY_MS),
+                func.count(Account.id).filter(Account.created_at >= day_start_ms),
             )
         )
     ).one()
     active_records = HealthRecord.expires_at >= ts
-    record_count = int(await session.scalar(select(func.count()).where(active_records)) or 0)
+    record_count, total_storage_bytes = (
+        await session.execute(
+            select(
+                func.count(),
+                func.coalesce(func.sum(func.length(HealthRecord.payload_json)), 0),
+            ).where(active_records)
+        )
+    ).one()
+    record_count = int(record_count or 0)
+    total_storage_bytes = int(total_storage_bytes or 0)
     report_count = int(
         await session.scalar(select(func.count()).where(DiagnosticReport.expires_at >= ts)) or 0
     )
@@ -146,23 +187,47 @@ async def overview(
             .order_by(Delivery.mode)
         )
     ).all()
+    storage_expr = func.coalesce(func.sum(func.length(HealthRecord.payload_json)), 0)
+    top_storage = (
+        await session.execute(
+            select(
+                func.count(),
+                storage_expr.label("bytes_used"),
+                func.max(HealthRecord.updated_at),
+            )
+            .where(active_records)
+            .group_by(HealthRecord.account_id)
+            .order_by(storage_expr.desc())
+            .limit(10)
+        )
+    ).all()
     capacity = runtime.settings.max_records_per_account
-    account_limit = runtime.settings.max_total_accounts
+    account_limit = runtime.effective_max_total_accounts()
+    daily_limit = runtime.effective_max_daily_new_accounts()
+    storage_quota = runtime.settings.max_storage_bytes_per_account
+    ingest_limit = runtime.settings.ingest_rate_limit_per_hour
     account_display = (
         f"{account_count:,} / {account_limit:,}" if account_limit else f"{account_count:,}"
+    )
+    daily_display = (
+        f"{today_accounts:,} / {daily_limit:,}" if daily_limit else f"{today_accounts:,}"
     )
     maintenance_active = runtime.is_maintenance_mode()
     maintenance_msg = runtime.maintenance_message()
     summary = facts(
         {
             "Current accounts": account_display,
+            "New accounts (today UTC)": daily_display,
             "New accounts (24 hours)": f"{new_accounts:,}",
             "Waitlist signups": f"{waitlist_count:,}",
             "Cloud maintenance mode": "ENABLED" if maintenance_active else "Off",
             "Accounts that synced (7 days)": f"{sync_accounts:,}",
             "Sync deliveries (7 days)": f"{deliveries:,}",
             "Unexpired records": f"{record_count:,}",
+            "Total cached storage": _format_bytes(total_storage_bytes),
+            "Storage quota / account": _format_bytes(storage_quota) if storage_quota else "Unlimited",
             "Record limit per account": f"{capacity:,}",
+            "Hourly ingest limit": f"{ingest_limit:,}/hr" if ingest_limit else "Unlimited",
             "Unexpired reports": f"{report_count:,}",
         }
     )
@@ -177,14 +242,48 @@ async def overview(
         f'<button type="submit">{escape(toggle_label)}</button>'
         "</form></section>"
     )
+    capacity_form = (
+        '<section><h2>Live registration caps</h2>'
+        '<form method="post" action="/admin/capacity">'
+        '<label>Max total accounts (0 = unlimited)'
+        f'<input type="number" name="max_total_accounts" min="0" max="1000000" value="{account_limit}">'
+        "</label>"
+        '<label>Max daily new accounts (0 = unlimited)'
+        f'<input type="number" name="max_daily_new_accounts" min="0" max="100000" value="{daily_limit}">'
+        "</label>"
+        '<button type="submit">Update caps</button>'
+        "</form>"
+        "<p><small>Takes effect immediately in memory; update <code>.env</code> to persist across restarts.</small></p>"
+        "</section>"
+    )
     sync_table = table(
         ("Mode", "Deliveries", "Records received"),
         [tuple(row) for row in modes],
         "No sync deliveries in the past 7 days.",
     )
+    top_rows = []
+    for idx, (rec_cnt, used_bytes, last_updated) in enumerate(top_storage, start=1):
+        used_int = int(used_bytes or 0)
+        pct = f"{(used_int / storage_quota) * 100:.1f}%" if storage_quota else "-"
+        top_rows.append(
+            (
+                f"#{idx}",
+                f"{int(rec_cnt):,}",
+                _format_bytes(used_int),
+                pct,
+                stamp(int(last_updated)) if last_updated else "-",
+            )
+        )
+    storage_table = table(
+        ("Rank", "Records", "Cached payload", "Quota used", "Last updated"),
+        top_rows,
+        "No active cached records.",
+    )
     return html_page(
         "Maintenance overview",
-        f"{summary}{maintenance_form}<section><h2>Syncs by mode (7 days)</h2>{sync_table}</section>",
+        f"{summary}{maintenance_form}{capacity_form}"
+        f"<section><h2>Syncs by mode (7 days)</h2>{sync_table}</section>"
+        f"<section><h2>Top storage accounts (anonymized)</h2>{storage_table}</section>",
     )
 
 
@@ -199,6 +298,17 @@ async def toggle_maintenance(
     return RedirectResponse("/admin", status_code=303)
 
 
+@router.post("/capacity")
+async def update_capacity(
+    max_total_accounts: Annotated[int, Form(ge=0, le=1_000_000)],
+    max_daily_new_accounts: Annotated[int, Form(ge=0, le=100_000)],
+    runtime: AppRuntime = Depends(get_runtime),
+) -> RedirectResponse:
+    runtime.max_total_accounts_override = max_total_accounts
+    runtime.max_daily_new_accounts_override = max_daily_new_accounts
+    return RedirectResponse("/admin", status_code=303)
+
+
 @router.get("/waitlist", response_class=HTMLResponse)
 async def waitlist_page(
     session: AsyncSession = Depends(get_db_session),
@@ -209,23 +319,45 @@ async def waitlist_page(
             select(WaitlistEntry).order_by(WaitlistEntry.created_at.desc()).limit(500)
         )
     ).scalars().all()
-    table_rows = []
-    for entry in rows:
-        email_text = "(encrypted)"
-        if entry.email_encrypted:
-            if runtime.cipher.enabled and entry.email_encrypted.startswith("enc:v1:"):
-                try:
-                    email_text = runtime.cipher.decrypt_text(
-                        entry.email_encrypted, aad=email_aad(f"waitlist:{entry.email_hash}")
-                    )
-                except Exception:
-                    email_text = "(decrypt failed)"
-            else:
-                email_text = entry.email_encrypted
-        table_rows.append((entry.id, email_text, entry.locale, stamp(entry.created_at)))
+    table_rows = [
+        (entry.id, _decrypt_waitlist_email(entry, runtime), entry.locale, stamp(entry.created_at))
+        for entry in rows
+    ]
+    export_bar = '<p><a href="/admin/waitlist.csv">Export CSV (FIFO signup order)</a></p>'
     return html_page(
         f"Waitlist ({len(rows)})",
-        table(("ID", "Email", "Locale", "Signed up"), table_rows, "No waitlist entries yet."),
+        export_bar
+        + table(("ID", "Email", "Locale", "Signed up"), table_rows, "No waitlist entries yet."),
+    )
+
+
+@router.get("/waitlist.csv")
+async def waitlist_csv(
+    session: AsyncSession = Depends(get_db_session),
+    runtime: AppRuntime = Depends(get_runtime),
+) -> Response:
+    rows = (
+        await session.execute(select(WaitlistEntry).order_by(WaitlistEntry.created_at.asc()))
+    ).scalars().all()
+    buf = io.StringIO()
+    writer = csv.writer(buf)
+    writer.writerow(["id", "email", "locale", "signed_up_utc"])
+    for entry in rows:
+        writer.writerow(
+            [
+                entry.id,
+                _csv_safe(_decrypt_waitlist_email(entry, runtime)),
+                _csv_safe(entry.locale),
+                stamp(entry.created_at),
+            ]
+        )
+    return Response(
+        content=buf.getvalue(),
+        media_type="text/csv; charset=utf-8",
+        headers={
+            "Content-Disposition": 'attachment; filename="vitabridge-waitlist.csv"',
+            "Cache-Control": "no-store, private",
+        },
     )
 
 

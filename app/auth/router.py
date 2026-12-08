@@ -449,12 +449,13 @@ def _require_allowed_email_domain(runtime: AppRuntime, normalized_email: str) ->
 
 
 async def _is_registration_full(session: AsyncSession, runtime: AppRuntime) -> bool:
-    cfg = runtime.settings
-    if cfg.max_total_accounts > 0:
+    max_total = runtime.effective_max_total_accounts()
+    if max_total > 0:
         total = int((await session.scalar(select(func.count(Account.id)))) or 0)
-        if total >= cfg.max_total_accounts:
+        if total >= max_total:
             return True
-    if cfg.max_daily_new_accounts > 0:
+    max_daily = runtime.effective_max_daily_new_accounts()
+    if max_daily > 0:
         now = datetime.now(tz=UTC)
         day_start_ms = int(
             datetime(now.year, now.month, now.day, tzinfo=UTC).timestamp() * 1000
@@ -467,7 +468,7 @@ async def _is_registration_full(session: AsyncSession, runtime: AppRuntime) -> b
             )
             or 0
         )
-        if today_count >= cfg.max_daily_new_accounts:
+        if today_count >= max_daily:
             return True
     return False
 
