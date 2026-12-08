@@ -187,3 +187,46 @@ def test_admin_live_capacity_override_and_waitlist_csv(tmp_path):
         assert "2 / 5" in overview.text
         assert "Top storage accounts (anonymized)" in overview.text
         assert account_id not in overview.text
+
+
+def test_app_releases_cache_and_atom_parser(tmp_path, monkeypatch):
+    from app import updates
+
+    sample_atom = """<?xml version="1.0" encoding="UTF-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom">
+  <entry>
+    <id>tag:github.com,2008:Repository/1/v0.1.0-beta.2</id>
+    <updated>2026-12-08T08:00:00Z</updated>
+    <link rel="alternate" type="text/html" href="https://github.com/Loo1015/VitaBridge/releases/tag/v0.1.0-beta.2"/>
+    <title>VitaBridge v0.1.0-beta.2</title>
+    <content type="html">&lt;h2&gt;简体中文&lt;/h2&gt;&lt;p&gt;修复更新检查&lt;/p&gt;</content>
+  </entry>
+</feed>"""
+    parsed = updates.parse_github_releases_atom(sample_atom, "Loo1015/VitaBridge")
+    assert len(parsed) == 1
+    assert parsed[0]["tag_name"] == "v0.1.0-beta.2"
+    assert parsed[0]["prerelease"] is True
+    assert parsed[0]["assets"][0]["name"] == "VitaBridge-v0.1.0-beta.2-release.apk"
+
+    # Reset in-memory cache and mock upstream fetch
+    updates._CACHE.items = None
+    updates._CACHE.fetched_monotonic = 0.0
+    updates._CACHE.response_etag = None
+    calls = {"n": 0}
+
+    async def fake_fetch(_runtime):
+        calls["n"] += 1
+        return parsed
+
+    monkeypatch.setattr(updates, "_fetch_upstream_releases", fake_fetch)
+    with _make_client(tmp_path) as client:
+        r1 = client.get("/v1/app/releases")
+        assert r1.status_code == 200
+        assert calls["n"] == 1
+        etag = r1.headers.get("etag")
+        assert etag
+        assert r1.json()[0]["tag_name"] == "v0.1.0-beta.2"
+
+        r2 = client.get("/v1/app/releases", headers={"If-None-Match": etag})
+        assert r2.status_code == 304
+        assert calls["n"] == 1

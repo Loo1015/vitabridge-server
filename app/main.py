@@ -25,6 +25,7 @@ from app.mcp_server.rest_router import router as health_router
 from app.mcp_server.server import build_mcp_asgi_app, build_mcp_server
 from app.state import AppRuntime
 from app.tasks.retention import run_retention_loop
+from app.updates import router as updates_router
 
 LOG = logging.getLogger("vitabridge.app")
 
@@ -180,6 +181,7 @@ def create_app(settings: Settings | None = None, *, mailer: Mailer | None = None
     app.include_router(ingest_router)
     app.include_router(health_router)
     app.include_router(diagnostics_router)
+    app.include_router(updates_router)
     app.include_router(admin_router)
     app.mount("/mcp", mcp_asgi)
 

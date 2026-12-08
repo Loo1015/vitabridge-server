@@ -1,6 +1,85 @@
 {
   "components": {
     "schemas": {
+      "AppReleaseAsset": {
+        "properties": {
+          "browser_download_url": {
+            "title": "Browser Download Url",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "size": {
+            "default": 0,
+            "title": "Size",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "name",
+          "browser_download_url"
+        ],
+        "title": "AppReleaseAsset",
+        "type": "object"
+      },
+      "AppReleaseItem": {
+        "properties": {
+          "assets": {
+            "items": {
+              "$ref": "#/components/schemas/AppReleaseAsset"
+            },
+            "title": "Assets",
+            "type": "array"
+          },
+          "body": {
+            "default": "",
+            "title": "Body",
+            "type": "string"
+          },
+          "draft": {
+            "default": false,
+            "title": "Draft",
+            "type": "boolean"
+          },
+          "html_url": {
+            "title": "Html Url",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "prerelease": {
+            "default": false,
+            "title": "Prerelease",
+            "type": "boolean"
+          },
+          "published_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Published At"
+          },
+          "tag_name": {
+            "title": "Tag Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "tag_name",
+          "name",
+          "html_url"
+        ],
+        "title": "AppReleaseItem",
+        "type": "object"
+      },
       "AuthCapabilitiesResponse": {
         "properties": {
           "anonymous_enabled": {
@@ -1662,6 +1741,31 @@
         "summary": "Clear Account Data",
         "tags": [
           "auth-and-account"
+        ]
+      }
+    },
+    "/v1/app/releases": {
+      "get": {
+        "operationId": "list_app_releases_v1_app_releases_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/AppReleaseItem"
+                  },
+                  "title": "Response List App Releases V1 App Releases Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "List App Releases",
+        "tags": [
+          "app-updates"
         ]
       }
     },

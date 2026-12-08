@@ -93,6 +93,9 @@ class Settings(BaseSettings):
     auth_rate_limit_per_minute: int = Field(default=20, ge=1, le=600)
     trust_proxy_headers: bool = True
     admin_secret: SecretStr = SecretStr("")
+    github_releases_repo: str = "Loo1015/VitaBridge"
+    github_token: SecretStr = SecretStr("")
+    app_releases_cache_ttl_seconds: int = Field(default=900, ge=60, le=86400)
 
     @field_validator("public_base_url", "resend_api_base")
     @classmethod
