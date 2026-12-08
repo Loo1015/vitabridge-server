@@ -44,6 +44,13 @@ class Settings(BaseSettings):
     email_blocked_domains: str = ""
     # Optional global account capacity cap for single-node beta deployments (0 = unlimited).
     max_total_accounts: int = Field(default=0, ge=0, le=1_000_000)
+    # Optional UTC daily new-account cap for controlled beta rollouts (0 = unlimited).
+    max_daily_new_accounts: int = Field(default=0, ge=0, le=100_000)
+    # Allow users to join the waitlist when registration capacity is full.
+    waitlist_enabled: bool = True
+    # One-click global cloud sync maintenance switch (clients keep local features running).
+    cloud_maintenance_mode: bool = False
+    cloud_maintenance_message: str = ""
     # Optional dedicated HMAC key for account email_hash lookup index; defaults to JWT_SECRET derivation.
     email_hash_secret: str = ""
 
@@ -74,6 +81,10 @@ class Settings(BaseSettings):
     max_ingest_bytes: int = Field(default=1_048_576, ge=4096, le=10_485_760)
     max_ingest_items: int = Field(default=500, ge=1, le=2000)
     max_records_per_account: int = Field(default=50_000, ge=10, le=500_000)
+    # Per-account cloud cache payload storage cap in bytes (default 20 MiB; 0 disables).
+    max_storage_bytes_per_account: int = Field(default=20_971_520, ge=0, le=536_870_912)
+    # Per-account sliding-window ingest rate limit per hour (default 60/hr; 0 disables).
+    ingest_rate_limit_per_hour: int = Field(default=60, ge=0, le=5000)
     max_mcp_tokens_per_account: int = Field(default=10, ge=1, le=50)
 
     allow_query_token: bool = False

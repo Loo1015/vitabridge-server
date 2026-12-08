@@ -7,14 +7,15 @@ from typing import Annotated, get_args
 from urllib.parse import urlencode
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request
-from fastapi.responses import HTMLResponse
+from fastapi import APIRouter, Depends, Form, HTTPException, Query, Request
+from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.security import HTTPBasic
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.security import now_ms
-from app.db.models import Account, Delivery, DiagnosticReport, HealthRecord
+from app.crypto import email_aad
+from app.db.models import Account, Delivery, DiagnosticReport, HealthRecord, WaitlistEntry
 from app.diagnostics import Category, DiagnosticReportRequest
 from app.state import AppRuntime, get_db_session, get_runtime
 
@@ -72,7 +73,7 @@ th, td {{ padding: .45rem .7rem; border-bottom: 1px solid #cad9e0; text-align: l
 :focus-visible {{ outline: 3px solid #137078; outline-offset: 2px; }}
 </style>
 <body><header><nav aria-label="Maintenance"><strong>VitaBridge</strong>
-<a href="/admin">Overview</a><a href="/admin/reports">Report inbox</a></nav></header>
+<a href="/admin">Overview</a><a href="/admin/reports">Report inbox</a><a href="/admin/waitlist">Waitlist</a></nav></header>
 <main><h1>{title}</h1>{body}</main></body></html>""",
         headers={
             "Content-Security-Policy": (
@@ -130,6 +131,7 @@ async def overview(
     report_count = int(
         await session.scalar(select(func.count()).where(DiagnosticReport.expires_at >= ts)) or 0
     )
+    waitlist_count = int(await session.scalar(select(func.count(WaitlistEntry.id))) or 0)
     sync_window = (Delivery.expires_at >= ts, Delivery.received_at >= ts - 7 * DAY_MS)
     sync_accounts, deliveries = (
         await session.execute(
@@ -149,16 +151,31 @@ async def overview(
     account_display = (
         f"{account_count:,} / {account_limit:,}" if account_limit else f"{account_count:,}"
     )
+    maintenance_active = runtime.is_maintenance_mode()
+    maintenance_msg = runtime.maintenance_message()
     summary = facts(
         {
             "Current accounts": account_display,
             "New accounts (24 hours)": f"{new_accounts:,}",
+            "Waitlist signups": f"{waitlist_count:,}",
+            "Cloud maintenance mode": "ENABLED" if maintenance_active else "Off",
             "Accounts that synced (7 days)": f"{sync_accounts:,}",
             "Sync deliveries (7 days)": f"{deliveries:,}",
             "Unexpired records": f"{record_count:,}",
             "Record limit per account": f"{capacity:,}",
             "Unexpired reports": f"{report_count:,}",
         }
+    )
+    toggle_val = "0" if maintenance_active else "1"
+    toggle_label = "Resume cloud sync" if maintenance_active else "Enable maintenance mode"
+    maintenance_form = (
+        '<section><h2>Cloud maintenance switch</h2>'
+        '<form method="post" action="/admin/maintenance">'
+        f'<input type="hidden" name="enabled" value="{toggle_val}">'
+        '<label>Optional notice<input name="message" maxlength="200" '
+        f'value="{escape(maintenance_msg)}"></label>'
+        f'<button type="submit">{escape(toggle_label)}</button>'
+        "</form></section>"
     )
     sync_table = table(
         ("Mode", "Deliveries", "Records received"),
@@ -167,7 +184,48 @@ async def overview(
     )
     return html_page(
         "Maintenance overview",
-        f"{summary}<section><h2>Syncs by mode (7 days)</h2>{sync_table}</section>",
+        f"{summary}{maintenance_form}<section><h2>Syncs by mode (7 days)</h2>{sync_table}</section>",
+    )
+
+
+@router.post("/maintenance")
+async def toggle_maintenance(
+    enabled: Annotated[str, Form()],
+    message: Annotated[str, Form()] = "",
+    runtime: AppRuntime = Depends(get_runtime),
+) -> RedirectResponse:
+    runtime.maintenance_mode_override = enabled.strip() in {"1", "true", "on"}
+    runtime.maintenance_message_override = message.strip()[:200]
+    return RedirectResponse("/admin", status_code=303)
+
+
+@router.get("/waitlist", response_class=HTMLResponse)
+async def waitlist_page(
+    session: AsyncSession = Depends(get_db_session),
+    runtime: AppRuntime = Depends(get_runtime),
+) -> HTMLResponse:
+    rows = (
+        await session.execute(
+            select(WaitlistEntry).order_by(WaitlistEntry.created_at.desc()).limit(500)
+        )
+    ).scalars().all()
+    table_rows = []
+    for entry in rows:
+        email_text = "(encrypted)"
+        if entry.email_encrypted:
+            if runtime.cipher.enabled and entry.email_encrypted.startswith("enc:v1:"):
+                try:
+                    email_text = runtime.cipher.decrypt_text(
+                        entry.email_encrypted, aad=email_aad(f"waitlist:{entry.email_hash}")
+                    )
+                except Exception:
+                    email_text = "(decrypt failed)"
+            else:
+                email_text = entry.email_encrypted
+        table_rows.append((entry.id, email_text, entry.locale, stamp(entry.created_at)))
+    return html_page(
+        f"Waitlist ({len(rows)})",
+        table(("ID", "Email", "Locale", "Signed up"), table_rows, "No waitlist entries yet."),
     )
 
 

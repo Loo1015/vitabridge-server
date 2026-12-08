@@ -34,6 +34,19 @@ class AppRuntime:
     email_subnet_limiter: SlidingWindowRateLimiter
     diagnostic_ip_limiter: SlidingWindowRateLimiter
     diagnostic_total_limiter: SlidingWindowRateLimiter
+    ingest_account_limiter: SlidingWindowRateLimiter | None = None
+    maintenance_mode_override: bool | None = None
+    maintenance_message_override: str | None = None
+
+    def is_maintenance_mode(self) -> bool:
+        if self.maintenance_mode_override is not None:
+            return self.maintenance_mode_override
+        return self.settings.cloud_maintenance_mode
+
+    def maintenance_message(self) -> str:
+        if self.maintenance_message_override is not None:
+            return self.maintenance_message_override.strip()
+        return self.settings.cloud_maintenance_message.strip()
 
 
 def get_runtime(request: Request) -> AppRuntime:

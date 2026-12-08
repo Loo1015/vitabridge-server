@@ -73,6 +73,13 @@ def create_app(settings: Settings | None = None, *, mailer: Mailer | None = None
         ),
         diagnostic_ip_limiter=SlidingWindowRateLimiter(6, max_keys=4096),
         diagnostic_total_limiter=SlidingWindowRateLimiter(60),
+        ingest_account_limiter=SlidingWindowRateLimiter(
+            cfg.ingest_rate_limit_per_hour,
+            window_seconds=3600.0,
+            max_keys=10_000,
+        )
+        if cfg.ingest_rate_limit_per_hour > 0
+        else None,
     )
 
     mcp_server = build_mcp_server(runtime)

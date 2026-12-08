@@ -57,6 +57,30 @@ async def ingest_batch(
     runtime: AppRuntime = Depends(get_runtime),
     session: AsyncSession = Depends(get_db_session),
 ) -> IngestResponse:
+    if runtime.is_maintenance_mode():
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail={
+                "code": "cloud_maintenance",
+                "detail": runtime.maintenance_message()
+                or "Cloud sync is temporarily under maintenance. Local app features remain unaffected.",
+                "retry_after": 1800,
+            },
+            headers={"Retry-After": "1800"},
+        )
+    if runtime.ingest_account_limiter is not None and not runtime.ingest_account_limiter.allow(
+        principal.account_id
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail={
+                "code": "ingest_rate_limited",
+                "detail": "Hourly sync rate limit reached for this account. Please retry later.",
+                "retry_after": 600,
+            },
+            headers={"Retry-After": "600"},
+        )
+
     max_bytes = runtime.settings.max_ingest_bytes
     raw = await read_bounded_body(request, max_bytes)
     encoding = (request.headers.get("content-encoding") or "").strip().lower()

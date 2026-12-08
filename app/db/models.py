@@ -86,6 +86,18 @@ class EmailDailyQuota(Base):
     updated_at: Mapped[int] = mapped_column(BigInteger, nullable=False)
 
 
+class WaitlistEntry(Base):
+    """Waitlist signup stored with True-1A privacy (keyed HMAC email_hash + optional AES-GCM copy)."""
+
+    __tablename__ = "waitlist_entries"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    email_hash: Mapped[str] = mapped_column(String(64), nullable=False, unique=True, index=True)
+    email_encrypted: Mapped[str | None] = mapped_column(Text, nullable=True)
+    locale: Mapped[str] = mapped_column(String(16), nullable=False, default="en")
+    created_at: Mapped[int] = mapped_column(BigInteger, nullable=False, index=True)
+
+
 class RefreshToken(Base):
     __tablename__ = "refresh_tokens"
 

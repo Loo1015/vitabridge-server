@@ -45,6 +45,7 @@ from app.db.models import (
     HealthRecord,
     McpToken,
     RefreshToken,
+    WaitlistEntry,
 )
 from app.state import (
     AppRuntime,
@@ -94,6 +95,31 @@ class AuthCapabilitiesResponse(BaseModel):
     code_length: int = OTP_CODE_LENGTH
     code_ttl_seconds: int = 600
     resend_cooldown_seconds: int = 60
+    registration_open: bool = True
+    registration_full: bool = False
+    waitlist_enabled: bool = True
+    maintenance_mode: bool = False
+    maintenance_message: str = ""
+
+
+class WaitlistJoinRequest(BaseModel):
+    email: str = Field(min_length=3, max_length=254)
+    locale: str = Field(default="zh", max_length=16)
+
+    @field_validator("email")
+    @classmethod
+    def clean_email(cls, v: str) -> str:
+        return normalize_and_validate_email(v)
+
+    @field_validator("locale")
+    @classmethod
+    def clean_locale(cls, v: str) -> str:
+        return (v or "zh").strip()[:16] or "zh"
+
+
+class WaitlistJoinResponse(BaseModel):
+    status: Literal["ok"] = "ok"
+    already_registered: bool = False
 
 
 class SendEmailCodeRequest(BaseModel):
@@ -422,17 +448,46 @@ def _require_allowed_email_domain(runtime: AppRuntime, normalized_email: str) ->
         )
 
 
+async def _is_registration_full(session: AsyncSession, runtime: AppRuntime) -> bool:
+    cfg = runtime.settings
+    if cfg.max_total_accounts > 0:
+        total = int((await session.scalar(select(func.count(Account.id)))) or 0)
+        if total >= cfg.max_total_accounts:
+            return True
+    if cfg.max_daily_new_accounts > 0:
+        now = datetime.now(tz=UTC)
+        day_start_ms = int(
+            datetime(now.year, now.month, now.day, tzinfo=UTC).timestamp() * 1000
+        )
+        today_count = int(
+            (
+                await session.scalar(
+                    select(func.count(Account.id)).where(Account.created_at >= day_start_ms)
+                )
+            )
+            or 0
+        )
+        if today_count >= cfg.max_daily_new_accounts:
+            return True
+    return False
+
+
 async def _require_account_capacity(session: AsyncSession, runtime: AppRuntime) -> None:
-    cap = runtime.settings.max_total_accounts
-    if cap <= 0:
-        return
-    total = int((await session.scalar(select(func.count(Account.id)))) or 0)
-    if total >= cap:
+    if runtime.is_maintenance_mode():
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail={
+                "code": "cloud_maintenance",
+                "detail": runtime.maintenance_message()
+                or "Cloud sync is temporarily under maintenance. Local app features remain unaffected.",
+            },
+        )
+    if await _is_registration_full(session, runtime):
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail={
                 "code": "registration_capacity_reached",
-                "detail": "This server has reached its temporary account capacity. Please try later or self-host.",
+                "detail": "This server has reached its temporary account capacity. Please join the waitlist or self-host.",
             },
         )
 
@@ -564,8 +619,11 @@ async def _verify_and_consume_otp(
 @router.get("/auth/capabilities", response_model=AuthCapabilitiesResponse)
 async def get_auth_capabilities(
     runtime: AppRuntime = Depends(get_runtime),
+    session: AsyncSession = Depends(get_db_session),
 ) -> AuthCapabilitiesResponse:
     cfg = runtime.settings
+    maintenance = runtime.is_maintenance_mode()
+    full = False if maintenance else await _is_registration_full(session, runtime)
     return AuthCapabilitiesResponse(
         email_enabled=cfg.auth_allow_email,
         anonymous_enabled=cfg.auth_allow_anonymous,
@@ -574,7 +632,53 @@ async def get_auth_capabilities(
         code_length=OTP_CODE_LENGTH,
         code_ttl_seconds=cfg.email_code_ttl_minutes * 60,
         resend_cooldown_seconds=cfg.email_code_cooldown_seconds,
+        registration_open=not maintenance and not full,
+        registration_full=full,
+        waitlist_enabled=cfg.waitlist_enabled,
+        maintenance_mode=maintenance,
+        maintenance_message=runtime.maintenance_message() if maintenance else "",
     )
+
+
+@router.post(
+    "/auth/waitlist",
+    response_model=WaitlistJoinResponse,
+    dependencies=[Depends(enforce_auth_rate_limit)],
+)
+async def join_waitlist(
+    body: WaitlistJoinRequest,
+    runtime: AppRuntime = Depends(get_runtime),
+    session: AsyncSession = Depends(get_db_session),
+) -> WaitlistJoinResponse:
+    cfg = runtime.settings
+    if not cfg.waitlist_enabled:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail={"code": "waitlist_disabled", "detail": "Waitlist is disabled on this server."},
+        )
+    _require_allowed_email_domain(runtime, body.email)
+    email_hash = compute_email_hash(body.email, cfg.jwt_secret, cfg.email_hash_secret)
+    ts = now_ms()
+    async with session.begin():
+        existing = await session.scalar(
+            select(WaitlistEntry.id).where(WaitlistEntry.email_hash == email_hash)
+        )
+        if existing is not None:
+            return WaitlistJoinResponse(already_registered=True)
+        enc_email = (
+            runtime.cipher.encrypt_text(body.email, aad=email_aad(f"waitlist:{email_hash}"))
+            if runtime.cipher.enabled
+            else body.email
+        )
+        session.add(
+            WaitlistEntry(
+                email_hash=email_hash,
+                email_encrypted=enc_email,
+                locale=body.locale,
+                created_at=ts,
+            )
+        )
+    return WaitlistJoinResponse(already_registered=False)
 
 
 @router.post(

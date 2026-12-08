@@ -1,0 +1,143 @@
+from __future__ import annotations
+
+from datetime import UTC, datetime
+
+from fastapi.testclient import TestClient
+
+from app.config import Settings
+from app.main import create_app
+
+
+def _make_client(tmp_path, **overrides) -> TestClient:
+    db_file = tmp_path / "guardrails.db"
+    cfg = Settings(
+        app_env="development",
+        database_url=f"sqlite+aiosqlite:///{db_file.as_posix()}",
+        jwt_secret="test-secret-key-for-vitabridge-guardrails-0001",
+        auth_allow_email=True,
+        auth_allow_anonymous=True,
+        mail_provider="console",
+        admin_secret="a" * 36,
+        **overrides,
+    )
+    app = create_app(cfg)
+    return TestClient(app)
+
+
+def test_total_and_daily_capacity_caps_and_waitlist(tmp_path):
+    with _make_client(tmp_path, max_total_accounts=1, max_daily_new_accounts=5) as client:
+        caps0 = client.get("/v1/auth/capabilities").json()
+        assert caps0["registration_open"] is True
+        assert caps0["registration_full"] is False
+        assert caps0["waitlist_enabled"] is True
+        assert caps0["maintenance_mode"] is False
+
+        r1 = client.post("/v1/auth/register", json={"timezone": "UTC"})
+        assert r1.status_code == 201
+
+        caps1 = client.get("/v1/auth/capabilities").json()
+        assert caps1["registration_open"] is False
+        assert caps1["registration_full"] is True
+
+        r2 = client.post("/v1/auth/register", json={"timezone": "UTC"})
+        assert r2.status_code == 503
+        assert r2.json()["code"] == "registration_capacity_reached"
+
+        w1 = client.post("/v1/auth/waitlist", json={"email": "BetaUser@Example.COM", "locale": "zh-CN"})
+        assert w1.status_code == 200
+        assert w1.json() == {"status": "ok", "already_registered": False}
+
+        w2 = client.post("/v1/auth/waitlist", json={"email": "betauser@example.com", "locale": "zh-CN"})
+        assert w2.status_code == 200
+        assert w2.json() == {"status": "ok", "already_registered": True}
+
+    daily_dir = tmp_path / "daily"
+    daily_dir.mkdir(parents=True, exist_ok=True)
+    with _make_client(daily_dir, max_total_accounts=100, max_daily_new_accounts=1) as client:
+        assert client.post("/v1/auth/register", json={"timezone": "UTC"}).status_code == 201
+        caps = client.get("/v1/auth/capabilities").json()
+        assert caps["registration_full"] is True
+        assert client.post("/v1/auth/register", json={"timezone": "UTC"}).status_code == 503
+
+
+def test_ingest_hourly_rate_limit_and_storage_quota(tmp_path):
+    with _make_client(
+        tmp_path,
+        ingest_rate_limit_per_hour=2,
+        max_storage_bytes_per_account=1200,
+    ) as client:
+        reg = client.post("/v1/auth/register", json={"timezone": "UTC"}).json()
+        headers = {"Authorization": f"Bearer {reg['access_token']}"}
+        now_iso = datetime.now(tz=UTC).isoformat()
+
+        def payload(delivery_id: str, key: str, note: str = "ok") -> dict:
+            return {
+                "delivery_id": delivery_id,
+                "mode": "live",
+                "timezone": "UTC",
+                "records": [
+                    {
+                        "record_type": "daily_summary",
+                        "record_key": key,
+                        "local_date": "2026-12-08",
+                        "recorded_at": now_iso,
+                        "payload": {"steps": 5000, "note": note},
+                    }
+                ],
+            }
+
+        assert client.post("/v1/ingest", json=payload("d1", "2026-12-08"), headers=headers).status_code == 200
+
+        # Exceeds 1200-byte per-account storage cap.
+        big = client.post(
+            "/v1/ingest",
+            json=payload("d2", "2026-12-07", note="x" * 1500),
+            headers=headers,
+        )
+        assert big.status_code == 429
+        assert big.json()["code"] == "account_storage_quota_exceeded"
+
+        # Third ingest in the same hour hits per-account hourly rate limiter (limit=2).
+        third = client.post("/v1/ingest", json=payload("d3", "2026-12-06"), headers=headers)
+        assert third.status_code == 429
+        assert third.json()["code"] == "ingest_rate_limited"
+        assert third.headers.get("retry-after") == "600"
+
+
+def test_maintenance_mode_blocks_ingest_and_registration_and_toggles_via_admin(tmp_path):
+    with _make_client(tmp_path, cloud_maintenance_mode=False) as client:
+        reg = client.post("/v1/auth/register", json={"timezone": "UTC"}).json()
+        headers = {"Authorization": f"Bearer {reg['access_token']}"}
+
+        # Toggle maintenance mode live via admin HTTPS endpoint.
+        res = client.post(
+            "https://testserver/admin/maintenance",
+            data={"enabled": "1", "message": "Upgrading capacity"},
+            auth=("admin", "a" * 36),
+            follow_redirects=False,
+        )
+        assert res.status_code == 303
+
+        caps = client.get("/v1/auth/capabilities").json()
+        assert caps["maintenance_mode"] is True
+        assert caps["registration_open"] is False
+        assert caps["maintenance_message"] == "Upgrading capacity"
+
+        reg2 = client.post("/v1/auth/register", json={"timezone": "UTC"})
+        assert reg2.status_code == 503
+        assert reg2.json()["code"] == "cloud_maintenance"
+
+        ing = client.post("/v1/ingest", json={}, headers=headers)
+        assert ing.status_code == 503
+        assert ing.json()["code"] == "cloud_maintenance"
+        assert ing.headers.get("retry-after") == "1800"
+
+        # Toggle back OFF live.
+        res_off = client.post(
+            "https://testserver/admin/maintenance",
+            data={"enabled": "0", "message": ""},
+            auth=("admin", "a" * 36),
+            follow_redirects=False,
+        )
+        assert res_off.status_code == 303
+        assert client.get("/v1/auth/capabilities").json()["maintenance_mode"] is False

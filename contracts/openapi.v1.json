@@ -25,15 +25,40 @@
             "title": "Invite Code Required",
             "type": "boolean"
           },
+          "maintenance_message": {
+            "default": "",
+            "title": "Maintenance Message",
+            "type": "string"
+          },
+          "maintenance_mode": {
+            "default": false,
+            "title": "Maintenance Mode",
+            "type": "boolean"
+          },
           "password_min_length": {
             "default": 8,
             "title": "Password Min Length",
             "type": "integer"
           },
+          "registration_full": {
+            "default": false,
+            "title": "Registration Full",
+            "type": "boolean"
+          },
+          "registration_open": {
+            "default": true,
+            "title": "Registration Open",
+            "type": "boolean"
+          },
           "resend_cooldown_seconds": {
             "default": 60,
             "title": "Resend Cooldown Seconds",
             "type": "integer"
+          },
+          "waitlist_enabled": {
+            "default": true,
+            "title": "Waitlist Enabled",
+            "type": "boolean"
           }
         },
         "required": [
@@ -1525,6 +1550,44 @@
         ],
         "title": "ValidationError",
         "type": "object"
+      },
+      "WaitlistJoinRequest": {
+        "properties": {
+          "email": {
+            "maxLength": 254,
+            "minLength": 3,
+            "title": "Email",
+            "type": "string"
+          },
+          "locale": {
+            "default": "zh",
+            "maxLength": 16,
+            "title": "Locale",
+            "type": "string"
+          }
+        },
+        "required": [
+          "email"
+        ],
+        "title": "WaitlistJoinRequest",
+        "type": "object"
+      },
+      "WaitlistJoinResponse": {
+        "properties": {
+          "already_registered": {
+            "default": false,
+            "title": "Already Registered",
+            "type": "boolean"
+          },
+          "status": {
+            "const": "ok",
+            "default": "ok",
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "title": "WaitlistJoinResponse",
+        "type": "object"
       }
     }
   },
@@ -1953,6 +2016,47 @@
           }
         },
         "summary": "Register Anonymous Account",
+        "tags": [
+          "auth-and-account"
+        ]
+      }
+    },
+    "/v1/auth/waitlist": {
+      "post": {
+        "operationId": "join_waitlist_v1_auth_waitlist_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WaitlistJoinRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WaitlistJoinResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Join Waitlist",
         "tags": [
           "auth-and-account"
         ]

@@ -170,6 +170,31 @@ async def process_ingest(
                     },
                 )
 
+            if settings.max_storage_bytes_per_account > 0:
+                current_bytes = int(
+                    await session.scalar(
+                        select(func.coalesce(func.sum(func.length(HealthRecord.payload_json)), 0)).where(
+                            HealthRecord.account_id == account_id,
+                            HealthRecord.expires_at >= ts,
+                        )
+                    )
+                    or 0
+                )
+                incoming_bytes = sum(len(str(row["payload_json"])) for row in deduped_records.values())
+                if current_bytes + incoming_bytes > settings.max_storage_bytes_per_account:
+                    raise HTTPException(
+                        status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                        detail={
+                            "code": "account_storage_quota_exceeded",
+                            "detail": (
+                                f"Account cloud cache storage limit ({settings.max_storage_bytes_per_account} bytes) "
+                                "exceeded. Clear cloud data or wait for older records to expire."
+                            ),
+                            "current_bytes": current_bytes,
+                            "max_bytes": settings.max_storage_bytes_per_account,
+                        },
+                    )
+
             # 7. Batch UPSERT preserving MAX(old expires_at, new expires_at) so a 7-day
             #    backfill NEVER shortens an existing 30-day live hot-cache record.
             rows = list(deduped_records.values())
