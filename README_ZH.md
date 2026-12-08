@@ -147,7 +147,7 @@ sudo certbot renew --dry-run
 | 认证 | `INVITE_CODE` | 空 | 可选注册邀请码 |
 | 邮件 | `MAIL_PROVIDER` / `MAIL_FROM` | `console` / — | `smtp` / `resend` / `console`（生产开启邮箱注册时不可用 `console`） |
 | 防滥用 | `EMAIL_CODE_GLOBAL_MAX_PER_DAY` | `500` | 全局每日（UTC）验证码熔断上限，`0` 为关闭；建议略低于发信商日额度 |
-| 防滥用 | `EMAIL_CODE_SUBNET_MAX_PER_HOUR` / `MAX_TOTAL_ACCOUNTS` | `60` / `0` | 单 `/24`（IPv6 `/48`）每小时验证码上限 & 总账号上限（`0` 不限） |
+| 防滥用与限额 | `MAX_TOTAL_ACCOUNTS` / `MAX_DAILY_NEW_ACCOUNTS` / `INGEST_RATE_LIMIT_PER_HOUR` / `MAX_STORAGE_BYTES_PER_ACCOUNT` | `300` / `50` / `60` / `20 MiB` | 内测总名额/每日名额上限（满员可登记 `/v1/auth/waitlist`）、单账号每小时同步限流与存储配额（`0` 不限） |
 | 防滥用 | `EMAIL_BLOCKED_DOMAINS` | 空 | 逗号分隔的拦截邮箱域名（如一次性邮箱） |
 | 缓存 | `RETENTION_DAYS` / `BACKFILL_RETENTION_DAYS` | `30` / `7` | 日常同步与历史补推的滚动过期天数（每 `PURGE_INTERVAL_MINUTES=60` 分钟全局清理一次） |
 | 配额 | `MAX_INGEST_BYTES` / `MAX_INGEST_ITEMS` | `1048576` / `500` | 单批入库字节上限（压缩与解压后均受限）与条目上限 |
@@ -163,7 +163,7 @@ sudo certbot renew --dry-run
 
 App 可通过 HTTPS 向 `POST /v1/diagnostics/reports` 提交结构化诊断，无需注册或登录。请求使用不超过 32 KiB 的未压缩 JSON，重试沿用原 `report_id`。服务端保留首次提交的内容及 30 天有效期。应用层每个 IP 每分钟最多 6 次请求，每个进程合计最多 60 次，随附的 Nginx 配置也在代理层限流。
 
-只读后台默认关闭。请在服务端 `.env` 设置独立的随机 `ADMIN_SECRET`（参见 `.env.example`），重新创建容器，再通过 HTTPS 打开 `/admin`。在浏览器登录框输入用户名 `admin`，密码为配置的密钥。概览展示账号、同步与容量统计，`/admin/reports` 提供报告筛选和详情。配置 `DATA_ENCRYPTION_KEY` 后，报告描述、选填邮箱和事件详情在数据库中加密保存。
+管理员后台默认关闭。请在服务端 `.env` 设置独立的随机 `ADMIN_SECRET`（参见 `.env.example`），重新创建容器，再通过 HTTPS 打开 `/admin`。在浏览器登录框输入用户名 `admin`，密码为配置的密钥。概览页展示账号、同步与匿名存储统计，支持免重启一键切换维护模式与热改注册名额上限；`/admin/waitlist` 可查看候补名单并导出 CSV（`/admin/waitlist.csv`）；`/admin/reports` 提供设备诊断报告筛选与时间线详情。配置 `DATA_ENCRYPTION_KEY` 后，诊断描述、候补邮箱与事件详情在数据库中均加密保存。
 
 ---
 

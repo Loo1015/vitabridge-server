@@ -149,7 +149,7 @@ sudo certbot renew --dry-run
 | Auth | `INVITE_CODE` | empty | Optional invite gate for registration |
 | Mail | `MAIL_PROVIDER` / `MAIL_FROM` | `console` / — | `smtp` / `resend` / `console` (`console` is blocked in production when email auth is enabled) |
 | Abuse | `EMAIL_CODE_GLOBAL_MAX_PER_DAY` | `500` | Persistent UTC daily OTP circuit breaker (`0` disables); set slightly below your provider's daily cap |
-| Abuse | `EMAIL_CODE_SUBNET_MAX_PER_HOUR` / `MAX_TOTAL_ACCOUNTS` | `60` / `0` | Per-`/24` (IPv6 `/48`) hourly OTP cap & global account cap (`0` = unlimited) |
+| Abuse & caps | `MAX_TOTAL_ACCOUNTS` / `MAX_DAILY_NEW_ACCOUNTS` / `INGEST_RATE_LIMIT_PER_HOUR` / `MAX_STORAGE_BYTES_PER_ACCOUNT` | `300` / `50` / `60` / `20 MiB` | Beta capacity caps (with `/v1/auth/waitlist`), hourly ingest rate limit & per-account storage cap (`0` = unlimited) |
 | Abuse | `EMAIL_BLOCKED_DOMAINS` | empty | Comma-separated blocked email domains (e.g. disposable mail hosts) |
 | Cache | `RETENTION_DAYS` / `BACKFILL_RETENTION_DAYS` | `30` / `7` | Rolling expiry in days (global sweep runs every `PURGE_INTERVAL_MINUTES=60` min) |
 | Quotas | `MAX_INGEST_BYTES` / `MAX_INGEST_ITEMS` | `1048576` / `500` | Per-batch byte cap (both compressed & decompressed) and item cap |
@@ -165,7 +165,7 @@ sudo certbot renew --dry-run
 
 The app can submit structured diagnostics over HTTPS to `POST /v1/diagnostics/reports` without an account. Send uncompressed JSON up to 32 KiB and reuse the same `report_id` on retry. The first submission keeps its original content and 30-day expiry. The application allows six requests per IP per minute and 60 total per minute per process. The supplied Nginx config also limits traffic at the proxy.
 
-The read-only dashboard is disabled by default. Set a separate random `ADMIN_SECRET` in the server's `.env` (see `.env.example`), recreate the container, and open `/admin` on your HTTPS host. Use browser HTTP Basic sign-in with username `admin` and the configured secret as the password. The dashboard shows aggregate account, sync and capacity metrics and the report inbox at `/admin/reports`. When `DATA_ENCRYPTION_KEY` is configured, report descriptions, optional contact email and event details are encrypted at rest.
+The maintainer dashboard is disabled by default. Set a separate random `ADMIN_SECRET` in the server's `.env` (see `.env.example`), recreate the container, and open `/admin` on your HTTPS host. Use browser HTTP Basic sign-in with username `admin` and the configured secret as the password. The dashboard shows aggregate account, sync, and anonymized storage metrics, lets you toggle cloud maintenance mode or update registration caps live without restarting, displays the waitlist (with CSV export at `/admin/waitlist.csv`), and provides the diagnostic report inbox at `/admin/reports`. When `DATA_ENCRYPTION_KEY` is configured, report descriptions, waitlist emails, and event details are encrypted at rest.
 
 ---
 
