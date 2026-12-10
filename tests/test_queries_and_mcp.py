@@ -240,14 +240,15 @@ async def test_auto_granularity_truncation_hints_events_24h_cap_and_mcp_parity(t
             assert mcp_payload["summary"] == d_res["summary"]
             assert mcp_payload["meta"]["granularity"] == "day"
 
-            # Verify tools/list exposes all 9 strictly read-only tools.
+            # Verify tools/list exposes all 9 strictly read-only tools with all 4 boolean hints.
             list_res = await client.post(
                 "/mcp",
                 headers=mcp_headers,
                 json={"jsonrpc": "2.0", "id": 3, "method": "tools/list", "params": {}},
             )
             assert list_res.status_code == 200
-            tool_names = {t["name"] for t in list_res.json()["result"]["tools"]}
+            tools = list_res.json()["result"]["tools"]
+            tool_names = {t["name"] for t in tools}
             assert tool_names == {
                 "get_health_overview",
                 "get_sleep_analysis",
@@ -259,6 +260,22 @@ async def test_auto_granularity_truncation_hints_events_24h_cap_and_mcp_parity(t
                 "get_intraday_series",
                 "get_workout_series",
             }
+            expected_annotations = {
+                "readOnlyHint": True,
+                "destructiveHint": False,
+                "idempotentHint": True,
+                "openWorldHint": False,
+            }
+            for tool in tools:
+                annotations = tool.get("annotations")
+                assert isinstance(annotations, dict), f"{tool['name']} missing annotations"
+                for hint_key, expected_val in expected_annotations.items():
+                    assert type(annotations.get(hint_key)) is bool, (
+                        f"{tool['name']}.{hint_key} must be explicit bool"
+                    )
+                    assert annotations[hint_key] is expected_val, (
+                        f"{tool['name']}.{hint_key} expected {expected_val}, got {annotations[hint_key]}"
+                    )
 
             # Verify sleep, body-composition, vitals (incl. blood_pressure), devices, and cross-account isolation.
             assert (

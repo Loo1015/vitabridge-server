@@ -24,10 +24,12 @@
 </p>
 
 <p align="center">
+  <a href="https://vitabridge.org/">官网</a> &nbsp;·&nbsp;
   <a href="#快速部署">快速部署</a> &nbsp;·&nbsp;
   <a href="#连接-app-与-ai-助理">连接 AI</a> &nbsp;·&nbsp;
   <a href="#mcp-工具与-api-接口">接口列表</a> &nbsp;·&nbsp;
   <a href="#隐私与安全边界">隐私与安全</a> &nbsp;·&nbsp;
+  <a href="https://vitabridge.org/legal/privacy/">隐私政策</a> &nbsp;·&nbsp;
   <a href="#本地开发">本地开发</a> &nbsp;·&nbsp;
   <a href="#参与贡献">参与贡献</a>
 </p>
@@ -270,6 +272,7 @@ curl -sS -H "Authorization: Bearer vb_mcp_your_read_only_key" \
 - **账号与凭据**：密码使用 **Argon2id** 哈希；只读 `vb_mcp_*` 密钥仅存 **SHA-256** 哈希；邮箱不存明文（仅保留用于唯一索引的 HMAC-SHA256 哈希与加密后的掩码展示字段）。
 - **零正文 / Token 日志**：Uvicorn 以 `--no-access-log` 运行，异常处理器仅记录 HTTP 方法、路径与异常类名；`nginx.conf.example` 仅记录 `$uri`（彻底剥离 query string）、掩码 IP（IPv4 `/24`、IPv6 `/48`），不记录 `Authorization` 或 `Cookie`。
 - **防爆与随时可删**：`POST /v1/ingest` 采用流式读体与有界 gzip 解压（防压缩包炸弹），拒绝 `NaN`/`Infinity` 与超深嵌套 JSON；随时可在 App 内一键清空云端缓存或物理注销账号，不影响手机本地记录。
+- **隐私政策**：详见 [PRIVACY.md](PRIVACY.md) 与官网完整条款 [vitabridge.org/legal/privacy/](https://vitabridge.org/legal/privacy/)。
 
 ---
 

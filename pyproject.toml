@@ -21,6 +21,12 @@ dependencies = [
     "mcp>=2.0.0,<3.0.0",
 ]
 
+[project.urls]
+Homepage = "https://vitabridge.org/"
+Repository = "https://github.com/Loo1015/vitabridge-server"
+Issues = "https://github.com/Loo1015/vitabridge-server/issues"
+Privacy = "https://vitabridge.org/en/legal/privacy/"
+
 [dependency-groups]
 dev = [
     "pytest>=8.3.0",

@@ -24,10 +24,12 @@
 </p>
 
 <p align="center">
+  <a href="https://vitabridge.org/en/">Website</a> &nbsp;·&nbsp;
   <a href="#quick-start">Quick Start</a> &nbsp;·&nbsp;
   <a href="#connect-app--ai-assistants">Connect AI</a> &nbsp;·&nbsp;
   <a href="#mcp-tools--api-reference">API Reference</a> &nbsp;·&nbsp;
   <a href="#security--privacy-model">Security &amp; Privacy</a> &nbsp;·&nbsp;
+  <a href="https://vitabridge.org/en/legal/privacy/">Privacy Policy</a> &nbsp;·&nbsp;
   <a href="#local-development">Development</a> &nbsp;·&nbsp;
   <a href="#contributing">Contributing</a>
 </p>
@@ -272,6 +274,7 @@ Supported `metric` values for `get_vitals` (21 total): `steps`, `distance`, `act
 - **Accounts & credentials**: Passwords use **Argon2id**; read-only `vb_mcp_*` keys are stored as **SHA-256** hashes; emails are never stored in plaintext (only an HMAC-SHA256 unique lookup hash and an encrypted value for masked display).
 - **No body or token logging**: Uvicorn runs with `--no-access-log`, exception handlers log only method, path, and exception class name, and `nginx.conf.example` logs `$uri` (stripping all query strings), masks IPs (IPv4 `/24`, IPv6 `/48`), and omits `Authorization` and `Cookie`.
 - **Bounded ingest & full deletion**: `POST /v1/ingest` streams request bodies with strict compressed and decompressed byte caps (anti-zip-bomb), rejecting `NaN`/`Infinity` and overly deep JSON. Users can wipe all cached cloud data or delete their account at any time without affecting local phone data.
+- **Privacy Policy**: See [PRIVACY.md](PRIVACY.md) and the full policy at [vitabridge.org/en/legal/privacy/](https://vitabridge.org/en/legal/privacy/).
 
 ---
 

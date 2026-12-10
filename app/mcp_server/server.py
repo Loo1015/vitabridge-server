@@ -7,6 +7,7 @@ from urllib.parse import parse_qs
 
 from mcp.server.mcpserver import MCPServer
 from mcp.server.transport_security import TransportSecuritySettings
+from mcp.types import ToolAnnotations
 from starlette.responses import JSONResponse
 from starlette.types import ASGIApp, Receive, Scope, Send
 
@@ -51,6 +52,12 @@ def build_mcp_server(runtime: AppRuntime) -> MCPServer:
             "workout counts). Uses granularity='auto' by default (<=90d day, 91-365d week, "
             ">365d month)."
         ),
+        annotations=ToolAnnotations(
+            readOnlyHint=True,
+            destructiveHint=False,
+            idempotentHint=True,
+            openWorldHint=False,
+        ),
     )
     async def get_health_overview(
         days: int = 7,
@@ -78,6 +85,12 @@ def build_mcp_server(runtime: AppRuntime) -> MCPServer:
             "Get sleep sessions or rolled-up sleep trends including deep/light/REM/awake minutes, "
             "awake count, naps (is_nap), sleep score, and sleep heart-rate statistics. Pass "
             "`include_stages=true` only when you need the per-night stage timeline array."
+        ),
+        annotations=ToolAnnotations(
+            readOnlyHint=True,
+            destructiveHint=False,
+            idempotentHint=True,
+            openWorldHint=False,
         ),
     )
     async def get_sleep_analysis(
@@ -111,6 +124,12 @@ def build_mcp_server(runtime: AppRuntime) -> MCPServer:
             "and stabilized body_fat_percent, lean_body_mass_kg, muscle/water/bone mass, BMR, and "
             "period deltas."
         ),
+        annotations=ToolAnnotations(
+            readOnlyHint=True,
+            destructiveHint=False,
+            idempotentHint=True,
+            openWorldHint=False,
+        ),
     )
     async def get_body_composition(
         days: int = 30,
@@ -139,6 +158,12 @@ def build_mcp_server(runtime: AppRuntime) -> MCPServer:
             "including category, duration, calories, HR stats, Z1-Z5 HR zone minutes, distance/"
             "pace, coordinate-free km_splits, structured strength_exercises (with drop-set parts), "
             "segments, optional notes, and opt-in simplified route_points (<=300 pts)."
+        ),
+        annotations=ToolAnnotations(
+            readOnlyHint=True,
+            destructiveHint=False,
+            idempotentHint=True,
+            openWorldHint=False,
         ),
     )
     async def get_workouts(
@@ -172,6 +197,12 @@ def build_mcp_server(runtime: AppRuntime) -> MCPServer:
             "resting_hr, avg_hr, hrv, spo2, stress, hydration, blood_pressure, blood_glucose, "
             "body_temperature, skin_temperature, respiratory_rate, vo2_max) with auto downsampling."
         ),
+        annotations=ToolAnnotations(
+            readOnlyHint=True,
+            destructiveHint=False,
+            idempotentHint=True,
+            openWorldHint=False,
+        ),
     )
     async def get_vitals(
         metric: str,
@@ -202,6 +233,12 @@ def build_mcp_server(runtime: AppRuntime) -> MCPServer:
             "`cursor` and `next_cursor`. Backfill records never create events. When `cursor` is "
             "omitted or expired, returns only events from the last 24 hours."
         ),
+        annotations=ToolAnnotations(
+            readOnlyHint=True,
+            destructiveHint=False,
+            idempotentHint=True,
+            openWorldHint=False,
+        ),
     )
     async def get_recent_events(
         cursor: int | None = None,
@@ -230,6 +267,12 @@ def build_mcp_server(runtime: AppRuntime) -> MCPServer:
             "Get latest paired wearable and smart-scale status snapshots (name, type, battery %, "
             "state). Contains only truncated address hashes, never raw Bluetooth MAC addresses."
         ),
+        annotations=ToolAnnotations(
+            readOnlyHint=True,
+            destructiveHint=False,
+            idempotentHint=True,
+            openWorldHint=False,
+        ),
     )
     async def get_devices_status() -> str:
         principal = _require_context_principal()
@@ -249,6 +292,12 @@ def build_mcp_server(runtime: AppRuntime) -> MCPServer:
             "the rolling 30-day live hot cache. Defaults to `resolution='15m'` (bucketed avg/min/"
             "max or step sums); pass `resolution='1m'` for compact `[minute_offset, value]` pairs "
             "skipping nulls."
+        ),
+        annotations=ToolAnnotations(
+            readOnlyHint=True,
+            destructiveHint=False,
+            idempotentHint=True,
+            openWorldHint=False,
         ),
     )
     async def get_intraday_series(
@@ -276,6 +325,12 @@ def build_mcp_server(runtime: AppRuntime) -> MCPServer:
             "`altitude_m`, `cadence_spm`) for a specific `record_key` returned by `get_workouts` "
             "(available for the rolling 30-day live cache). Defaults to `max_points=360` "
             "(up to 3600 for full resolution)."
+        ),
+        annotations=ToolAnnotations(
+            readOnlyHint=True,
+            destructiveHint=False,
+            idempotentHint=True,
+            openWorldHint=False,
         ),
     )
     async def get_workout_series(
