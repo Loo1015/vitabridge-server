@@ -13,6 +13,12 @@
   <a href="https://github.com/Loo1015/VitaBridge"><img src="https://img.shields.io/badge/Companion-VitaBridge_v0.1.0-475569.svg?style=flat-square" alt="Companion: VitaBridge v0.1.0" /></a>
 </p>
 
+<div align="center">
+
+[![M8ven Score](https://m8ven.ai/badge/mcp/loo1015-vitabridge-server-gectp2?v=d3b36592279aa50aa902ebc11b908e8a)](https://m8ven.ai/mcp/loo1015-vitabridge-server-gectp2?s=readme)
+
+</div>
+
 <p align="center">
   <strong>English</strong> &nbsp;|&nbsp; <a href="README_ZH.md">简体中文</a>
 </p>
