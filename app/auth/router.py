@@ -37,6 +37,7 @@ from app.auth.security import (
 from app.crypto import email_aad
 from app.db.models import (
     Account,
+    DashboardState,
     Delivery,
     DeviceSnapshot,
     EmailDailyQuota,
@@ -354,6 +355,7 @@ class McpTokenItem(BaseModel):
     token_prefix: str
     created_at: str
     last_used_at: str | None
+    can_write_dashboard: bool = False
 
 
 class McpTokenListResponse(BaseModel):
@@ -367,11 +369,25 @@ class McpTokenListResponse(BaseModel):
 
 class CreateMcpTokenRequest(BaseModel):
     label: str = Field(default="Agent", max_length=80)
+    can_write_dashboard: bool = False
 
     @field_validator("label")
     @classmethod
     def clean_label(cls, v: str) -> str:
         cleaned = " ".join((v or "").split()).strip()
+        return (cleaned or "Agent")[:80]
+
+
+class UpdateMcpTokenRequest(BaseModel):
+    label: str | None = Field(default=None, max_length=80)
+    can_write_dashboard: bool | None = None
+
+    @field_validator("label")
+    @classmethod
+    def clean_optional_label(cls, v: str | None) -> str | None:
+        if v is None:
+            return None
+        cleaned = " ".join(v.split()).strip()
         return (cleaned or "Agent")[:80]
 
 
@@ -384,6 +400,7 @@ class CreateMcpTokenResponse(BaseModel):
     mcp_url: str
     rest_base_url: str
     rest_guide_url: str
+    can_write_dashboard: bool = False
 
 
 class RevokeMcpTokenResponse(BaseModel):
@@ -1351,6 +1368,7 @@ async def list_mcp_tokens(
             token_prefix=row.token_prefix,
             created_at=_iso_utc(row.created_at) or "",
             last_used_at=_iso_utc(row.last_used_at),
+            can_write_dashboard=bool(getattr(row, "can_write_dashboard", 0)),
         )
         for row in rows
     ]
@@ -1376,7 +1394,7 @@ async def create_mcp_token(
     runtime: AppRuntime = Depends(get_runtime),
     session: AsyncSession = Depends(get_db_session),
 ) -> CreateMcpTokenResponse:
-    """Issues an additional read-only API key without revoking existing keys."""
+    """Issues an additional API key without revoking existing keys."""
     max_tokens = runtime.settings.max_mcp_tokens_per_account
     active_count = int(
         (
@@ -1399,12 +1417,14 @@ async def create_mcp_token(
         )
     ts = now_ms()
     label = body.label if body is not None else "Agent"
+    can_write_dash = bool(body.can_write_dashboard) if body is not None else False
     new_raw, new_prefix = generate_mcp_token()
     row = McpToken(
         account_id=principal.account_id,
         label=label,
         token_prefix=new_prefix,
         token_hash=sha256_hex(new_raw),
+        can_write_dashboard=1 if can_write_dash else 0,
         last_used_at=None,
         revoked_at=None,
         created_at=ts,
@@ -1423,6 +1443,46 @@ async def create_mcp_token(
         mcp_url=f"{base}/mcp",
         rest_base_url=f"{base}/v1/health",
         rest_guide_url=f"{base}/v1/health/guide",
+        can_write_dashboard=bool(row.can_write_dashboard),
+    )
+
+
+@router.patch("/mcp/tokens/{token_id}", response_model=McpTokenItem)
+async def update_mcp_token(
+    token_id: int,
+    body: UpdateMcpTokenRequest,
+    principal: SyncPrincipal = Depends(require_sync_principal),
+    session: AsyncSession = Depends(get_db_session),
+) -> McpTokenItem:
+    """Updates an existing active API key's label or opt-in dashboard control permission."""
+    row = await session.scalar(
+        select(McpToken).where(
+            McpToken.id == token_id,
+            McpToken.account_id == principal.account_id,
+            McpToken.revoked_at.is_(None),
+        )
+    )
+    if row is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail={
+                "code": "mcp_token_not_found",
+                "detail": "API key not found or already revoked.",
+            },
+        )
+    if body.label is not None:
+        row.label = body.label
+    if body.can_write_dashboard is not None:
+        row.can_write_dashboard = 1 if body.can_write_dashboard else 0
+    await session.commit()
+    await session.refresh(row)
+    return McpTokenItem(
+        id=row.id,
+        label=row.label or "Default",
+        token_prefix=row.token_prefix,
+        created_at=_iso_utc(row.created_at) or "",
+        last_used_at=_iso_utc(row.last_used_at),
+        can_write_dashboard=bool(row.can_write_dashboard),
     )
 
 
@@ -1496,7 +1556,7 @@ async def clear_account_data(
     principal: SyncPrincipal = Depends(require_sync_principal),
     session: AsyncSession = Depends(get_db_session),
 ) -> ClearAccountDataResponse:
-    """Deletes all cached health records, events, device snapshots, and delivery receipts."""
+    """Deletes all cached health records, events, device snapshots, dashboard pins, and delivery receipts."""
     rec_res = await session.execute(
         delete(HealthRecord).where(HealthRecord.account_id == principal.account_id)
     )
@@ -1507,6 +1567,9 @@ async def clear_account_data(
         delete(DeviceSnapshot).where(DeviceSnapshot.account_id == principal.account_id)
     )
     await session.execute(delete(Delivery).where(Delivery.account_id == principal.account_id))
+    await session.execute(
+        delete(DashboardState).where(DashboardState.account_id == principal.account_id)
+    )
     await session.execute(
         update(Account)
         .where(Account.id == principal.account_id)
@@ -1535,7 +1598,15 @@ async def delete_account(
             )
         )
     # Delete child tables explicitly as well so behavior stays identical across SQL backends.
-    for model in (HealthRecord, HealthEvent, DeviceSnapshot, Delivery, McpToken, RefreshToken):
+    for model in (
+        HealthRecord,
+        HealthEvent,
+        DeviceSnapshot,
+        Delivery,
+        DashboardState,
+        McpToken,
+        RefreshToken,
+    ):
         await session.execute(delete(model).where(model.account_id == principal.account_id))
     await session.execute(delete(Account).where(Account.id == principal.account_id))
     await session.commit()

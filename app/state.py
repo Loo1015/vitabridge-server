@@ -9,6 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.auth.mailer import Mailer
 from app.auth.security import (
     MCP_TOKEN_PREFIX,
+    DashboardPrincipal,
     ReadPrincipal,
     SlidingWindowRateLimiter,
     SyncPrincipal,
@@ -35,6 +36,7 @@ class AppRuntime:
     diagnostic_ip_limiter: SlidingWindowRateLimiter
     diagnostic_total_limiter: SlidingWindowRateLimiter
     ingest_account_limiter: SlidingWindowRateLimiter | None = None
+    dashboard_account_limiter: SlidingWindowRateLimiter | None = None
     maintenance_mode_override: bool | None = None
     maintenance_message_override: str | None = None
     max_total_accounts_override: int | None = None
@@ -166,6 +168,7 @@ async def resolve_read_token(
         account_id=row.account_id,
         token_id=row.id,
         token_prefix=row.token_prefix,
+        can_write_dashboard=bool(getattr(row, "can_write_dashboard", 0)),
     )
 
 
@@ -202,5 +205,97 @@ async def require_read_principal(
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail={"code": "invalid_mcp_token", "detail": "Read-only token is invalid or revoked."},
+        )
+    return principal
+
+
+def _enforce_dashboard_rate_limit(account_id: str, runtime: AppRuntime) -> None:
+    limiter = runtime.dashboard_account_limiter
+    if limiter is not None and not limiter.allow(account_id):
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail={
+                "code": "rate_limited",
+                "detail": "Dashboard API rate limit exceeded; please retry shortly.",
+            },
+            headers={"Retry-After": "60"},
+        )
+
+
+async def require_dashboard_read_principal(
+    request: Request,
+    runtime: AppRuntime = Depends(get_runtime),
+) -> DashboardPrincipal:
+    """Authenticates `/v1/dashboard/*` reads via account JWT (`access_token`) or `vb_mcp_xxx`."""
+    raw_token = extract_bearer_token(request.headers.get("authorization"))
+    if raw_token is None and runtime.settings.allow_query_token:
+        q = request.query_params.get("token")
+        if q and q.strip():
+            raw_token = q.strip()
+    if not raw_token:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail={
+                "code": "missing_token",
+                "detail": "Missing Authorization: Bearer token (account JWT or vb_mcp_xxx).",
+            },
+        )
+    if raw_token.startswith(MCP_TOKEN_PREFIX):
+        async with runtime.db.session_factory() as auth_session:
+            read_p = await resolve_read_token(raw_token, auth_session)
+        if read_p is None:
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail={
+                    "code": "invalid_mcp_token",
+                    "detail": "API key is invalid or revoked.",
+                },
+            )
+        _enforce_dashboard_rate_limit(read_p.account_id, runtime)
+        return DashboardPrincipal(
+            account_id=read_p.account_id,
+            auth_kind="mcp_token",
+            can_edit=read_p.can_write_dashboard,
+            token_prefix=read_p.token_prefix,
+        )
+
+    sync_p = decode_sync_access_token(raw_token, runtime.settings.jwt_secret)
+    if sync_p is None:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail={"code": "invalid_token", "detail": "Access token is invalid or expired."},
+        )
+    async with runtime.db.session_factory() as auth_session:
+        exists = await auth_session.scalar(
+            select(Account.id).where(Account.id == sync_p.account_id)
+        )
+    if exists is None:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail={"code": "account_not_found", "detail": "Account no longer exists."},
+        )
+    _enforce_dashboard_rate_limit(sync_p.account_id, runtime)
+    return DashboardPrincipal(
+        account_id=sync_p.account_id,
+        auth_kind="sync_jwt",
+        can_edit=True,
+        token_prefix=None,
+    )
+
+
+async def require_dashboard_write_principal(
+    principal: DashboardPrincipal = Depends(require_dashboard_read_principal),
+) -> DashboardPrincipal:
+    """Requires either an account JWT (`access_token`) or a `vb_mcp_xxx` key with `can_write_dashboard=True`."""
+    if not principal.can_edit:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail={
+                "code": "dashboard_write_forbidden",
+                "detail": (
+                    "This API key is strictly read-only. Issue or enable a key with "
+                    "`can_write_dashboard=true` (or sign in with your account) to modify dashboard state."
+                ),
+            },
         )
     return principal

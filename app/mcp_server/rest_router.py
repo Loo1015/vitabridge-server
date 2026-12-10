@@ -95,6 +95,50 @@ async def health_api_guide(
             "summary": "Latest paired wearable/scale snapshot (battery %, type, connection state; truncated address hash only).",
         },
     ]
+    dashboard_endpoints = [
+        {
+            "method": "GET",
+            "path": "/v1/dashboard/snapshot",
+            "scope": "read-only (vb_mcp_xxx or account JWT)",
+            "params": "days, start_date, end_date, intraday_date, intraday_metric=hr|steps|stress|spo2, intraday_resolution=1h|15m|5m|1m, include_sleep_stages=true",
+            "summary": "Single-roundtrip aggregated Web Dashboard snapshot (account quota, layout state, pins, overview, sleep, body composition, workouts, intraday, devices, events).",
+        },
+        {
+            "method": "GET",
+            "path": "/v1/dashboard/intraday",
+            "scope": "read-only (vb_mcp_xxx or account JWT)",
+            "params": "date=YYYY-MM-DD, metric=hr|steps|stress|spo2, resolution=1h|15m|5m|1m",
+            "summary": "Lightweight single-day intraday curve query for the Web Dashboard without reloading the full snapshot.",
+        },
+        {
+            "method": "GET",
+            "path": "/v1/dashboard/workouts/{record_key}/series",
+            "scope": "read-only (vb_mcp_xxx or account JWT)",
+            "params": "record_key (path), max_points=360",
+            "summary": "Lightweight high-frequency per-workout curve query for both account JWT and vb_mcp_xxx dashboard sessions.",
+        },
+        {
+            "method": "PATCH",
+            "path": "/v1/dashboard/state",
+            "scope": "dashboard-write (account JWT or vb_mcp_xxx with can_write_dashboard=true)",
+            "params": "JSON body: title, default_days, focus_metric, intraday_metric, intraday_resolution, visible_widgets, widget_order, targets, banner",
+            "summary": "Programmatically customize Web Dashboard layout, visible widgets, active range, focus metric, targets, or top status banner.",
+        },
+        {
+            "method": "POST",
+            "path": "/v1/dashboard/pins",
+            "scope": "dashboard-write (account JWT or vb_mcp_xxx with can_write_dashboard=true)",
+            "params": "JSON body: id (optional idempotent slug), title, body, tone=info|good|warn|accent, metric, value_label, source_label, ttl_hours",
+            "summary": "Pin or update an AI insight / recovery card at the top of the user's Web Dashboard.",
+        },
+        {
+            "method": "DELETE",
+            "path": "/v1/dashboard/pins/{pin_id}",
+            "scope": "dashboard-write (account JWT or vb_mcp_xxx with can_write_dashboard=true)",
+            "params": "pin_id (path)",
+            "summary": "Unpin a specific card from the Web Dashboard.",
+        },
+    ]
     if format == "json":
         return JSONResponse(
             {
@@ -103,10 +147,11 @@ async def health_api_guide(
                 "auth": {
                     "type": "bearer",
                     "header": "Authorization: Bearer vb_mcp_<token>",
-                    "scope": "read-only",
+                    "scope": "read-only (optional opt-in can_write_dashboard for /v1/dashboard/*)",
                 },
                 "mcp_endpoint": f"{base}/mcp",
                 "rest_base_url": f"{base}/v1/health",
+                "dashboard_base_url": f"{base}/v1/dashboard",
                 "openapi_url": f"{base}/openapi.json",
                 "cache_policy": {
                     "live_retention_days": retention,
@@ -124,6 +169,7 @@ async def health_api_guide(
                     ),
                 },
                 "endpoints": endpoints,
+                "dashboard_endpoints": dashboard_endpoints,
             }
         )
 
@@ -132,7 +178,8 @@ async def health_api_guide(
         "",
         f"- **Remote MCP (Streamable HTTP)**: `{base}/mcp`",
         f"- **REST Base URL**: `{base}/v1/health`",
-        "- **Authentication**: `Authorization: Bearer vb_mcp_<your-read-only-token>` (read-only; never share mobile sync JWTs).",
+        f"- **Dashboard Control Base URL**: `{base}/v1/dashboard`",
+        "- **Authentication**: `Authorization: Bearer vb_mcp_<your-read-only-token>` (health data is strictly read-only; optionally enable `can_write_dashboard` on a key to let an AI agent pin insight cards or update `/v1/dashboard/*` layout without touching health records).",
         f"- **Cache Policy**: Rolling `{retention}`-day live hot cache; on-demand historical backfills stay cached for `{backfill_days}` days. Phone local DB is the sole source of truth.",
         "- **Auto Downsampling (`granularity=auto`)**: `<=90d` -> `day`, `91-365d` -> `week`, `>365d` -> `month`.",
         "- **Always check `meta.truncated`, `meta.available_from`, `meta.cursor_expired`, and `meta.hint`** before concluding data is missing.",
@@ -144,6 +191,11 @@ async def health_api_guide(
     for ep in endpoints:
         lines.append(
             f"- `{ep['method']} {ep['path']}` (MCP: `{ep['mcp_tool']}`) — {ep['summary']} Params: `{ep['params']}`"
+        )
+    lines.extend(["", "## Programmable Dashboard Control API (Optional)", ""])
+    for dep in dashboard_endpoints:
+        lines.append(
+            f"- `{dep['method']} {dep['path']}` (`{dep['scope']}`) — {dep['summary']} Params: `{dep['params']}`"
         )
     lines.extend(
         [

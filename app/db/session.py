@@ -106,3 +106,9 @@ async def _migrate_sqlite_mcp_tokens_columns(conn: Any) -> None:
         await conn.execute(
             text("ALTER TABLE mcp_tokens ADD COLUMN label VARCHAR(80) NOT NULL DEFAULT 'Default'")
         )
+    if "can_write_dashboard" not in existing:
+        await conn.execute(
+            text(
+                "ALTER TABLE mcp_tokens ADD COLUMN can_write_dashboard INTEGER NOT NULL DEFAULT 0"
+            )
+        )

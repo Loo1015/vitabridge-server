@@ -132,3 +132,7 @@ def device_aad(account_id: str) -> str:
 
 def email_aad(account_id: str) -> str:
     return f"{account_id}:email"
+
+
+def dashboard_aad(account_id: str) -> str:
+    return f"{account_id}:dashboard"

@@ -113,7 +113,7 @@ class RefreshToken(Base):
 
 
 class McpToken(Base):
-    """Strictly read-only token (`vb_mcp_xxx`) for MCP and read-only REST endpoints."""
+    """Read-only health API token (`vb_mcp_xxx`), with optional opt-in dashboard UI control scope."""
 
     __tablename__ = "mcp_tokens"
 
@@ -124,9 +124,28 @@ class McpToken(Base):
     label: Mapped[str] = mapped_column(String(80), nullable=False, default="Default")
     token_prefix: Mapped[str] = mapped_column(String(24), nullable=False)
     token_hash: Mapped[str] = mapped_column(String(64), nullable=False, unique=True)
+    # 0 = strictly read-only; 1 = may also update /v1/dashboard/state & /v1/dashboard/pins (never health records).
+    can_write_dashboard: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     last_used_at: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     revoked_at: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     created_at: Mapped[int] = mapped_column(BigInteger, nullable=False)
+
+
+class DashboardState(Base):
+    """True-1A encrypted Web/API Dashboard layout, metric targets, and AI-pinned insight cards.
+
+    Zero numeric health metrics or plaintext notes exist as SQL columns; all dashboard
+    configuration and pins reside exclusively inside `payload_json` (AES-256-GCM `enc:v1:`
+    with AAD=`account_id:dashboard` when DATA_ENCRYPTION_KEY is configured).
+    """
+
+    __tablename__ = "dashboard_states"
+
+    account_id: Mapped[str] = mapped_column(
+        String(64), ForeignKey("accounts.id", ondelete="CASCADE"), primary_key=True
+    )
+    updated_at: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    payload_json: Mapped[str] = mapped_column(Text, nullable=False)
 
 
 class Delivery(Base):

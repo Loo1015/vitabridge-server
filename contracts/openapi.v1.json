@@ -178,6 +178,11 @@
       },
       "CreateMcpTokenRequest": {
         "properties": {
+          "can_write_dashboard": {
+            "default": false,
+            "title": "Can Write Dashboard",
+            "type": "boolean"
+          },
           "label": {
             "default": "Agent",
             "maxLength": 80,
@@ -190,6 +195,11 @@
       },
       "CreateMcpTokenResponse": {
         "properties": {
+          "can_write_dashboard": {
+            "default": false,
+            "title": "Can Write Dashboard",
+            "type": "boolean"
+          },
           "created_at": {
             "title": "Created At",
             "type": "string"
@@ -234,6 +244,675 @@
           "rest_guide_url"
         ],
         "title": "CreateMcpTokenResponse",
+        "type": "object"
+      },
+      "DashboardAccountSummary": {
+        "properties": {
+          "account_id": {
+            "title": "Account Id",
+            "type": "string"
+          },
+          "active_record_count": {
+            "title": "Active Record Count",
+            "type": "integer"
+          },
+          "active_token_count": {
+            "default": 0,
+            "title": "Active Token Count",
+            "type": "integer"
+          },
+          "auth_kind": {
+            "title": "Auth Kind",
+            "type": "string"
+          },
+          "auth_mode": {
+            "default": "anonymous",
+            "title": "Auth Mode",
+            "type": "string"
+          },
+          "available_from": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Available From"
+          },
+          "available_to": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Available To"
+          },
+          "backfill_retention_days": {
+            "title": "Backfill Retention Days",
+            "type": "integer"
+          },
+          "can_edit": {
+            "title": "Can Edit",
+            "type": "boolean"
+          },
+          "email_masked": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Email Masked"
+          },
+          "encryption_enabled": {
+            "title": "Encryption Enabled",
+            "type": "boolean"
+          },
+          "max_records_per_account": {
+            "title": "Max Records Per Account",
+            "type": "integer"
+          },
+          "max_storage_bytes_per_account": {
+            "title": "Max Storage Bytes Per Account",
+            "type": "integer"
+          },
+          "retention_days": {
+            "title": "Retention Days",
+            "type": "integer"
+          },
+          "storage_bytes_used": {
+            "title": "Storage Bytes Used",
+            "type": "integer"
+          },
+          "timezone": {
+            "default": "UTC",
+            "title": "Timezone",
+            "type": "string"
+          }
+        },
+        "required": [
+          "account_id",
+          "auth_kind",
+          "can_edit",
+          "encryption_enabled",
+          "retention_days",
+          "backfill_retention_days",
+          "active_record_count",
+          "max_records_per_account",
+          "storage_bytes_used",
+          "max_storage_bytes_per_account"
+        ],
+        "title": "DashboardAccountSummary",
+        "type": "object"
+      },
+      "DashboardBanner": {
+        "properties": {
+          "body": {
+            "default": "",
+            "maxLength": 600,
+            "title": "Body",
+            "type": "string"
+          },
+          "title": {
+            "default": "",
+            "maxLength": 120,
+            "title": "Title",
+            "type": "string"
+          },
+          "tone": {
+            "default": "info",
+            "enum": [
+              "info",
+              "good",
+              "warn",
+              "accent"
+            ],
+            "title": "Tone",
+            "type": "string"
+          },
+          "updated_by": {
+            "default": "",
+            "maxLength": 80,
+            "title": "Updated By",
+            "type": "string"
+          }
+        },
+        "title": "DashboardBanner",
+        "type": "object"
+      },
+      "DashboardPinItem": {
+        "properties": {
+          "body": {
+            "default": "",
+            "maxLength": 1000,
+            "title": "Body",
+            "type": "string"
+          },
+          "created_at": {
+            "title": "Created At",
+            "type": "string"
+          },
+          "expires_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires At"
+          },
+          "id": {
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Id",
+            "type": "string"
+          },
+          "metric": {
+            "anyOf": [
+              {
+                "maxLength": 48,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Metric"
+          },
+          "source_label": {
+            "default": "AI Agent",
+            "maxLength": 64,
+            "title": "Source Label",
+            "type": "string"
+          },
+          "title": {
+            "maxLength": 120,
+            "minLength": 1,
+            "title": "Title",
+            "type": "string"
+          },
+          "tone": {
+            "default": "info",
+            "enum": [
+              "info",
+              "good",
+              "warn",
+              "accent"
+            ],
+            "title": "Tone",
+            "type": "string"
+          },
+          "value_label": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Value Label"
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "created_at"
+        ],
+        "title": "DashboardPinItem",
+        "type": "object"
+      },
+      "DashboardPinUpsertRequest": {
+        "properties": {
+          "body": {
+            "default": "",
+            "maxLength": 1000,
+            "title": "Body",
+            "type": "string"
+          },
+          "id": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Optional stable pin ID (e.g. 'morning-brief') for idempotent agent upserts.",
+            "title": "Id"
+          },
+          "metric": {
+            "anyOf": [
+              {
+                "maxLength": 48,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Metric"
+          },
+          "source_label": {
+            "default": "AI Agent",
+            "maxLength": 64,
+            "title": "Source Label",
+            "type": "string"
+          },
+          "title": {
+            "maxLength": 120,
+            "minLength": 1,
+            "title": "Title",
+            "type": "string"
+          },
+          "tone": {
+            "default": "info",
+            "enum": [
+              "info",
+              "good",
+              "warn",
+              "accent"
+            ],
+            "title": "Tone",
+            "type": "string"
+          },
+          "ttl_hours": {
+            "anyOf": [
+              {
+                "maximum": 720.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ttl Hours"
+          },
+          "value_label": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Value Label"
+          }
+        },
+        "required": [
+          "title"
+        ],
+        "title": "DashboardPinUpsertRequest",
+        "type": "object"
+      },
+      "DashboardSnapshotResponse": {
+        "properties": {
+          "account": {
+            "$ref": "#/components/schemas/DashboardAccountSummary"
+          },
+          "body_composition": {
+            "additionalProperties": true,
+            "title": "Body Composition",
+            "type": "object"
+          },
+          "devices": {
+            "additionalProperties": true,
+            "title": "Devices",
+            "type": "object"
+          },
+          "events": {
+            "additionalProperties": true,
+            "title": "Events",
+            "type": "object"
+          },
+          "intraday": {
+            "additionalProperties": true,
+            "title": "Intraday",
+            "type": "object"
+          },
+          "overview": {
+            "additionalProperties": true,
+            "title": "Overview",
+            "type": "object"
+          },
+          "sleep": {
+            "additionalProperties": true,
+            "title": "Sleep",
+            "type": "object"
+          },
+          "state": {
+            "$ref": "#/components/schemas/DashboardStateResponse"
+          },
+          "workouts": {
+            "additionalProperties": true,
+            "title": "Workouts",
+            "type": "object"
+          }
+        },
+        "required": [
+          "account",
+          "state",
+          "overview",
+          "sleep",
+          "body_composition",
+          "workouts",
+          "intraday",
+          "devices",
+          "events"
+        ],
+        "title": "DashboardSnapshotResponse",
+        "type": "object"
+      },
+      "DashboardStatePatchRequest": {
+        "properties": {
+          "banner": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DashboardBanner"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "clear_banner": {
+            "default": false,
+            "title": "Clear Banner",
+            "type": "boolean"
+          },
+          "default_days": {
+            "anyOf": [
+              {
+                "maximum": 365.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Default Days"
+          },
+          "focus_metric": {
+            "anyOf": [
+              {
+                "maxLength": 32,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Focus Metric"
+          },
+          "intraday_metric": {
+            "anyOf": [
+              {
+                "enum": [
+                  "hr",
+                  "steps",
+                  "stress",
+                  "spo2"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Intraday Metric"
+          },
+          "intraday_resolution": {
+            "anyOf": [
+              {
+                "enum": [
+                  "1h",
+                  "15m",
+                  "5m",
+                  "1m"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Intraday Resolution"
+          },
+          "targets": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DashboardTargets"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "title": {
+            "anyOf": [
+              {
+                "maxLength": 80,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          },
+          "visible_widgets": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Visible Widgets"
+          },
+          "widget_order": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Widget Order"
+          }
+        },
+        "title": "DashboardStatePatchRequest",
+        "type": "object"
+      },
+      "DashboardStateResponse": {
+        "properties": {
+          "account_id": {
+            "title": "Account Id",
+            "type": "string"
+          },
+          "auth_kind": {
+            "title": "Auth Kind",
+            "type": "string"
+          },
+          "banner": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DashboardBanner"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "can_edit": {
+            "title": "Can Edit",
+            "type": "boolean"
+          },
+          "default_days": {
+            "title": "Default Days",
+            "type": "integer"
+          },
+          "focus_metric": {
+            "title": "Focus Metric",
+            "type": "string"
+          },
+          "intraday_metric": {
+            "enum": [
+              "hr",
+              "steps",
+              "stress",
+              "spo2"
+            ],
+            "title": "Intraday Metric",
+            "type": "string"
+          },
+          "intraday_resolution": {
+            "enum": [
+              "1h",
+              "15m",
+              "5m",
+              "1m"
+            ],
+            "title": "Intraday Resolution",
+            "type": "string"
+          },
+          "pins": {
+            "items": {
+              "$ref": "#/components/schemas/DashboardPinItem"
+            },
+            "title": "Pins",
+            "type": "array"
+          },
+          "targets": {
+            "$ref": "#/components/schemas/DashboardTargets"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At"
+          },
+          "visible_widgets": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Visible Widgets",
+            "type": "array"
+          },
+          "widget_order": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Widget Order",
+            "type": "array"
+          }
+        },
+        "required": [
+          "account_id",
+          "auth_kind",
+          "can_edit",
+          "title",
+          "default_days",
+          "focus_metric",
+          "intraday_metric",
+          "intraday_resolution",
+          "visible_widgets",
+          "widget_order",
+          "targets"
+        ],
+        "title": "DashboardStateResponse",
+        "type": "object"
+      },
+      "DashboardTargets": {
+        "properties": {
+          "body_fat_percent": {
+            "anyOf": [
+              {
+                "maximum": 75.0,
+                "minimum": 2.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Body Fat Percent"
+          },
+          "daily_steps": {
+            "default": 8000,
+            "maximum": 100000.0,
+            "minimum": 500.0,
+            "title": "Daily Steps",
+            "type": "integer"
+          },
+          "resting_hr_max": {
+            "anyOf": [
+              {
+                "maximum": 140.0,
+                "minimum": 30.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resting Hr Max"
+          },
+          "sleep_minutes": {
+            "default": 450,
+            "maximum": 960.0,
+            "minimum": 120.0,
+            "title": "Sleep Minutes",
+            "type": "integer"
+          },
+          "weight_kg": {
+            "anyOf": [
+              {
+                "maximum": 350.0,
+                "minimum": 20.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Weight Kg"
+          }
+        },
+        "title": "DashboardTargets",
         "type": "object"
       },
       "DeleteAccountResponse": {
@@ -1238,6 +1917,11 @@
       },
       "McpTokenItem": {
         "properties": {
+          "can_write_dashboard": {
+            "default": false,
+            "title": "Can Write Dashboard",
+            "type": "boolean"
+          },
           "created_at": {
             "title": "Created At",
             "type": "string"
@@ -1590,6 +2274,35 @@
         "title": "StatusResponse",
         "type": "object"
       },
+      "UpdateMcpTokenRequest": {
+        "properties": {
+          "can_write_dashboard": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Can Write Dashboard"
+          },
+          "label": {
+            "anyOf": [
+              {
+                "maxLength": 80,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Label"
+          }
+        },
+        "title": "UpdateMcpTokenRequest",
+        "type": "object"
+      },
       "ValidationError": {
         "properties": {
           "ctx": {
@@ -1671,7 +2384,7 @@
     }
   },
   "info": {
-    "description": "Open-source rolling hot-cache server for VitaBridge exposing email/password (and optional anonymous) accounts, read-only REST APIs (/v1/health/*), and stateless remote MCP (/mcp). HTTPS transport + optional AES-256-GCM database payload encryption at rest (NOT end-to-end encrypted).",
+    "description": "Open-source rolling hot-cache server for VitaBridge exposing email/password (and optional anonymous) accounts, read-only REST APIs (/v1/health/*), programmable Web Dashboard APIs (/v1/dashboard/*), and stateless remote MCP (/mcp). HTTPS transport + optional AES-256-GCM database payload encryption at rest (NOT end-to-end encrypted).",
     "title": "VitaBridge Server",
     "version": "0.1.0"
   },
@@ -1724,7 +2437,7 @@
     },
     "/v1/account/data": {
       "delete": {
-        "description": "Deletes all cached health records, events, device snapshots, and delivery receipts.",
+        "description": "Deletes all cached health records, events, device snapshots, dashboard pins, and delivery receipts.",
         "operationId": "clear_account_data_v1_account_data_delete",
         "responses": {
           "200": {
@@ -2163,6 +2876,525 @@
         "summary": "Join Waitlist",
         "tags": [
           "auth-and-account"
+        ]
+      }
+    },
+    "/v1/dashboard/intraday": {
+      "get": {
+        "description": "Lightweight single-day intraday curve endpoint for account JWT or vb_mcp_xxx dashboard sessions.",
+        "operationId": "get_dashboard_intraday_v1_dashboard_intraday_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "date",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Date"
+            }
+          },
+          {
+            "in": "query",
+            "name": "metric",
+            "required": false,
+            "schema": {
+              "default": "hr",
+              "enum": [
+                "hr",
+                "steps",
+                "stress",
+                "spo2"
+              ],
+              "title": "Metric",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "resolution",
+            "required": false,
+            "schema": {
+              "default": "15m",
+              "enum": [
+                "1h",
+                "15m",
+                "5m",
+                "1m"
+              ],
+              "title": "Resolution",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Get Dashboard Intraday V1 Dashboard Intraday Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Dashboard Intraday",
+        "tags": [
+          "dashboard"
+        ]
+      }
+    },
+    "/v1/dashboard/pins": {
+      "delete": {
+        "operationId": "clear_dashboard_pins_v1_dashboard_pins_delete",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DashboardStateResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Clear Dashboard Pins",
+        "tags": [
+          "dashboard"
+        ]
+      },
+      "post": {
+        "description": "Pushes or updates an AI/API insight card pinned to the top of the user's Dashboard.",
+        "operationId": "upsert_dashboard_pin_v1_dashboard_pins_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DashboardPinUpsertRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DashboardStateResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Upsert Dashboard Pin",
+        "tags": [
+          "dashboard"
+        ]
+      }
+    },
+    "/v1/dashboard/pins/{pin_id}": {
+      "delete": {
+        "operationId": "delete_dashboard_pin_v1_dashboard_pins__pin_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "pin_id",
+            "required": true,
+            "schema": {
+              "title": "Pin Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DashboardStateResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Delete Dashboard Pin",
+        "tags": [
+          "dashboard"
+        ]
+      }
+    },
+    "/v1/dashboard/snapshot": {
+      "get": {
+        "description": "Single-roundtrip aggregated snapshot for the Web Dashboard (supports account JWT or vb_mcp_xxx).",
+        "operationId": "get_dashboard_snapshot_v1_dashboard_snapshot_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "days",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 3650,
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Days"
+            }
+          },
+          {
+            "in": "query",
+            "name": "start_date",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Start Date"
+            }
+          },
+          {
+            "in": "query",
+            "name": "end_date",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "End Date"
+            }
+          },
+          {
+            "in": "query",
+            "name": "intraday_date",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Intraday Date"
+            }
+          },
+          {
+            "in": "query",
+            "name": "intraday_metric",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "hr",
+                    "steps",
+                    "stress",
+                    "spo2"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Intraday Metric"
+            }
+          },
+          {
+            "in": "query",
+            "name": "intraday_resolution",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "1h",
+                    "15m",
+                    "5m",
+                    "1m"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Intraday Resolution"
+            }
+          },
+          {
+            "in": "query",
+            "name": "include_sleep_stages",
+            "required": false,
+            "schema": {
+              "default": true,
+              "title": "Include Sleep Stages",
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DashboardSnapshotResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Dashboard Snapshot",
+        "tags": [
+          "dashboard"
+        ]
+      }
+    },
+    "/v1/dashboard/state": {
+      "delete": {
+        "description": "Resets Dashboard configuration and clears all AI-pinned insight cards.",
+        "operationId": "reset_dashboard_state_v1_dashboard_state_delete",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DashboardStateResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Reset Dashboard State",
+        "tags": [
+          "dashboard"
+        ]
+      },
+      "get": {
+        "operationId": "get_dashboard_state_v1_dashboard_state_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DashboardStateResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Get Dashboard State",
+        "tags": [
+          "dashboard"
+        ]
+      },
+      "patch": {
+        "description": "Partially updates Web/API Dashboard layout, focus metric, targets, or banner.",
+        "operationId": "patch_dashboard_state_v1_dashboard_state_patch",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DashboardStatePatchRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DashboardStateResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Patch Dashboard State",
+        "tags": [
+          "dashboard"
+        ]
+      },
+      "put": {
+        "description": "Updates Web/API Dashboard layout, focus metric, targets, or banner.",
+        "operationId": "put_dashboard_state_v1_dashboard_state_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DashboardStatePatchRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DashboardStateResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Put Dashboard State",
+        "tags": [
+          "dashboard"
+        ]
+      }
+    },
+    "/v1/dashboard/workouts/{record_key}/series": {
+      "get": {
+        "description": "Lightweight per-workout high-frequency curve endpoint for account JWT or vb_mcp_xxx dashboard sessions.",
+        "operationId": "get_dashboard_workout_series_v1_dashboard_workouts__record_key__series_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "record_key",
+            "required": true,
+            "schema": {
+              "title": "Record Key",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "max_points",
+            "required": false,
+            "schema": {
+              "default": 360,
+              "maximum": 3600,
+              "minimum": 10,
+              "title": "Max Points",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Get Dashboard Workout Series V1 Dashboard Workouts  Record Key  Series Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Dashboard Workout Series",
+        "tags": [
+          "dashboard"
         ]
       }
     },
@@ -3149,7 +4381,7 @@
         ]
       },
       "post": {
-        "description": "Issues an additional read-only API key without revoking existing keys.",
+        "description": "Issues an additional API key without revoking existing keys.",
         "operationId": "create_mcp_token_v1_mcp_tokens_post",
         "requestBody": {
           "content": {
@@ -3234,6 +4466,57 @@
           }
         },
         "summary": "Revoke Mcp Token",
+        "tags": [
+          "auth-and-account"
+        ]
+      },
+      "patch": {
+        "description": "Updates an existing active API key's label or opt-in dashboard control permission.",
+        "operationId": "update_mcp_token_v1_mcp_tokens__token_id__patch",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "token_id",
+            "required": true,
+            "schema": {
+              "title": "Token Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateMcpTokenRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/McpTokenItem"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Update Mcp Token",
         "tags": [
           "auth-and-account"
         ]

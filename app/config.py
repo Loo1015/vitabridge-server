@@ -89,6 +89,11 @@ class Settings(BaseSettings):
 
     allow_query_token: bool = False
     mcp_allowed_hosts: str = ""
+    # Comma-separated browser origins allowed for CORS (production defaults to official site only).
+    cors_allow_origins: str = "https://vitabridge.org"
+    cors_allow_origin_regex: str = ""
+    # Per-account sliding-window rate limit for /v1/dashboard/* per minute (default 60/min; 0 disables).
+    dashboard_rate_limit_per_minute: int = Field(default=60, ge=0, le=6000)
 
     auth_rate_limit_per_minute: int = Field(default=20, ge=1, le=600)
     trust_proxy_headers: bool = True
@@ -113,6 +118,8 @@ class Settings(BaseSettings):
         "smtp_host",
         "smtp_username",
         "resend_api_key",
+        "cors_allow_origins",
+        "cors_allow_origin_regex",
     )
     @classmethod
     def strip_secrets(cls, v: str) -> str:
@@ -163,6 +170,23 @@ class Settings(BaseSettings):
         if not self.mcp_allowed_hosts.strip():
             return []
         return [item.strip() for item in self.mcp_allowed_hosts.split(",") if item.strip()]
+
+    def parsed_cors_allow_origins(self) -> list[str]:
+        raw = self.cors_allow_origins.strip()
+        if not raw:
+            return []
+        items = [
+            item.strip().rstrip("/") if item.strip() != "*" else "*"
+            for item in raw.split(",")
+            if item.strip()
+        ]
+        if "*" in items:
+            return ["*"]
+        if self.app_env.lower() != "production" and raw == "https://vitabridge.org":
+            for dev_origin in ("http://localhost:4321", "http://127.0.0.1:4321"):
+                if dev_origin not in items:
+                    items.append(dev_origin)
+        return items
 
     def parsed_blocked_email_domains(self) -> frozenset[str]:
         if not self.email_blocked_domains.strip():

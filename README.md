@@ -1,8 +1,8 @@
 <h1 align="center">vitabridge-server</h1>
 
 <p align="center">
-  <strong>Open-source companion backend for <a href="https://github.com/Loo1015/VitaBridge">VitaBridge</a>: rolling hot cache · remote MCP Server · read-only REST API</strong><br/>
-  Receives structured health updates over HTTPS from the Android app and serves strictly read-only queries to personal AI assistants
+  <strong>Open-source companion backend for <a href="https://github.com/Loo1015/VitaBridge">VitaBridge</a>: rolling hot cache · remote MCP Server · read-only REST API · programmable Web Dashboard API</strong><br/>
+  Receives structured health updates over HTTPS from the Android app and serves strictly read-only health queries and programmable dashboard endpoints to personal AI assistants and static web frontends
 </p>
 
 <p align="center">
@@ -28,6 +28,7 @@
   <a href="#quick-start">Quick Start</a> &nbsp;·&nbsp;
   <a href="#connect-app--ai-assistants">Connect AI</a> &nbsp;·&nbsp;
   <a href="#mcp-tools--api-reference">API Reference</a> &nbsp;·&nbsp;
+  <a href="#programmable-web-dashboard-api-v1dashboard">Dashboard API</a> &nbsp;·&nbsp;
   <a href="#security--privacy-model">Security &amp; Privacy</a> &nbsp;·&nbsp;
   <a href="https://vitabridge.org/en/legal/privacy/">Privacy Policy</a> &nbsp;·&nbsp;
   <a href="#local-development">Development</a> &nbsp;·&nbsp;
@@ -52,7 +53,8 @@
 ## Highlights
 
 - 🔌 **Remote MCP + Read-Only REST** — Stateless Streamable HTTP `/mcp` (9 read-only tools) and `/v1/health/*` share the same query layer, plus a public self-describing `/v1/health/guide` endpoint (Markdown or `?format=json`)
-- 🔑 **Strict Read/Write Separation & Multiple Keys** — Mobile sync uses short-lived JWTs (`scope=sync`, 60 min) + rotating refresh tokens; AI assistants only get read-only `vb_mcp_*` keys (writes return `403`), up to **10 labeled keys** per account that can be revoked independently
+- 📊 **CORS-Ready Programmable Web Dashboard API** — Built-in configurable `CORSMiddleware` (`CORS_ALLOW_ORIGINS`, defaulting to `https://vitabridge.org` in production) and `/v1/dashboard/*` endpoints power static frontends directly; AI agents with opt-in `can_write_dashboard=true` can pin insight cards and update dashboard targets/layout
+- 🔑 **Strict Read/Write Separation & Scoped Keys** — Mobile sync uses short-lived JWTs (`scope=sync`, 60 min) + rotating refresh tokens; AI assistants default to strictly read-only `vb_mcp_*` keys (health ingest and account mutations always return `403`, and `can_write_dashboard` defaults to `false`), up to **10 labeled keys** per account that can be scoped or revoked independently
 - ⏳ **30-Day Rolling Hot Cache (Not a Backup)** — Your phone's local database is the sole source of truth; live syncs expire after **30 days** and on-demand historical backfills after **7 days**, purged by `expires_at` (backfills never shorten existing 30-day records or emit events)
 - 🔐 **Optional Encryption at Rest & No Plaintext Emails** — Setting `DATA_ENCRYPTION_KEY` encrypts health payloads and emails with AES-256-GCM; SQLite stores zero plaintext numeric health columns, and email lookups use HMAC-SHA256 hashes
 - 🐳 **Single Lightweight Container** — FastAPI + SQLite WAL with no external database; Docker Compose binds `127.0.0.1:8000` only and runs as an unprivileged user on a read-only filesystem (`512 MB` RAM / `1.0` CPU limit)
@@ -236,8 +238,22 @@ Every endpoint below (plus `POST /mcp`) requires `Authorization: Bearer vb_mcp_x
 
 Supported `metric` values for `get_vitals` (21 total): `steps`, `distance`, `active_kcal`, `total_kcal`, `resting_kcal`, `active_minutes`, `resting_hr`, `avg_hr`, `min_hr`, `max_hr`, `hrv`, `spo2`, `stress`, `hydration`, `elevation_gained`, `respiratory_rate`, `vo2_max`, `blood_pressure`, `blood_glucose`, `body_temperature`, `skin_temperature`.
 
+### Programmable Web Dashboard API (`/v1/dashboard/*`)
+
+Powers static Web Dashboards (such as `https://vitabridge.org/dashboard/`) with a single-roundtrip snapshot, lightweight curve queries, and programmable layout/insight controls (rate-limited per account via `DASHBOARD_RATE_LIMIT_PER_MINUTE`). The `dashboard_states` table uses True-1A AES-256-GCM encryption at rest (AAD bound to `{account_id}:dashboard`, zero plaintext numeric columns). Even when a `vb_mcp_*` key is explicitly granted `can_write_dashboard=true`, it can **only** mutate dashboard view settings and pinned insight cards—never underlying health records.
+
+| Method & Path | Auth | Purpose |
+| --- | --- | --- |
+| `GET /v1/dashboard/snapshot` | Account JWT or any `vb_mcp_*` | Single-roundtrip payload combining account quota metadata, dashboard state, overview, sleep, body composition, workouts, intraday curve, devices, and events |
+| `GET /v1/dashboard/intraday` | Account JWT or any `vb_mcp_*` | Lightweight single-day intraday curve (`hr`, `steps`, `stress`, `spo2`) without reloading the full snapshot |
+| `GET /v1/dashboard/workouts/{record_key}/series` | Account JWT or any `vb_mcp_*` | Lightweight high-frequency per-workout curve for both account JWT and `vb_mcp_*` sessions |
+| `GET /v1/dashboard/state` | Account JWT or any `vb_mcp_*` | Read dashboard title, default window, focus metric, widget order, daily targets, status banner, and pinned cards |
+| `PATCH /v1/dashboard/state` (`PUT` / `DELETE` also supported) | Account JWT or `vb_mcp_*` with `can_write_dashboard` | Partially update layout, targets, or status banner; `DELETE` resets to defaults |
+| `POST /v1/dashboard/pins` | Account JWT or `vb_mcp_*` with `can_write_dashboard` | Idempotently push or update an AI/automation insight card pinned to the dashboard (max 20 pins) |
+| `DELETE /v1/dashboard/pins/{pin_id}` (or `DELETE /v1/dashboard/pins`) | Account JWT or `vb_mcp_*` with `can_write_dashboard` | Remove a single pinned insight card or clear all pins |
+
 <details>
-<summary><strong>System, auth, API key, ingest &amp; account endpoints (19 remaining HTTP routes)</strong></summary>
+<summary><strong>System, auth, API key, ingest &amp; account endpoints (20 remaining HTTP routes)</strong></summary>
 
 | Group | Method &amp; Path | Auth | Purpose |
 | --- | --- | --- | --- |
@@ -252,9 +268,10 @@ Supported `metric` values for `get_vitals` (21 total): `steps`, `distance`, `act
 | Auth | `POST /v1/auth/login` | Public* | Restore anonymous session (requires `AUTH_ALLOW_ANONYMOUS=true`) |
 | Auth | `POST /v1/auth/refresh` | Public | Rotate `refresh_token` and issue a new `access_token` |
 | Auth | `POST /v1/auth/logout` | Sync JWT | Revoke refresh token(s) |
-| Keys | `GET /v1/mcp/tokens` | Sync JWT | List active labeled read-only `vb_mcp_*` keys (masked prefixes only) |
-| Keys | `POST /v1/mcp/tokens` | Sync JWT | Create an additional labeled read-only `vb_mcp_*` key (shown once) |
-| Keys | `DELETE /v1/mcp/tokens/{token_id}` | Sync JWT | Revoke a single read-only key without disconnecting other agents |
+| Keys | `GET /v1/mcp/tokens` | Sync JWT | List active labeled `vb_mcp_*` keys (masked prefixes, labels, and `can_write_dashboard`) |
+| Keys | `POST /v1/mcp/tokens` | Sync JWT | Create an additional labeled `vb_mcp_*` key (optional `can_write_dashboard`, default `false`, shown once) |
+| Keys | `PATCH /v1/mcp/tokens/{token_id}` | Sync JWT | Update a key's label or toggle `can_write_dashboard` scope live |
+| Keys | `DELETE /v1/mcp/tokens/{token_id}` | Sync JWT | Revoke a single key without disconnecting other agents |
 | Keys | `GET /v1/mcp/credentials` | Sync JWT | Inspect masked key summary, quota, and `available_from` |
 | Keys | `POST /v1/mcp/credentials/rotate` | Sync JWT | Revoke all existing keys and issue one fresh read-only key |
 | Ingest | `POST /v1/ingest` | Sync JWT | Atomic batch UPSERT (`gzip` supported, idempotent by `delivery_id`, `<= 500` items, `<= 1 MiB`, `<= 256 KiB` per record) |

@@ -195,6 +195,15 @@ class ReadPrincipal:
     account_id: str
     token_id: int
     token_prefix: str
+    can_write_dashboard: bool = False
+
+
+@dataclass(frozen=True)
+class DashboardPrincipal:
+    account_id: str
+    auth_kind: str  # "sync_jwt" | "mcp_token"
+    can_edit: bool
+    token_prefix: str | None = None
 
 
 def decode_sync_access_token(token: str, jwt_secret: str) -> SyncPrincipal | None:

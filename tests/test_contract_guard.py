@@ -73,11 +73,20 @@ def test_openapi_v1_snapshot_matches_live_app() -> None:
         "McpTokenItem",
         "McpTokenListResponse",
         "CreateMcpTokenRequest",
+        "UpdateMcpTokenRequest",
         "CreateMcpTokenResponse",
         "RevokeMcpTokenResponse",
         "ClearAccountDataResponse",
         "DeleteAccountResponse",
         "StatusResponse",
+        "DashboardTargets",
+        "DashboardBanner",
+        "DashboardPinItem",
+        "DashboardPinUpsertRequest",
+        "DashboardStatePatchRequest",
+        "DashboardStateResponse",
+        "DashboardAccountSummary",
+        "DashboardSnapshotResponse",
     ):
         assert required_schema in schemas, f"Missing OpenAPI schema: {required_schema}"
 

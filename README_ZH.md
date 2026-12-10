@@ -1,8 +1,8 @@
 <h1 align="center">vitabridge-server</h1>
 
 <p align="center">
-  <strong><a href="https://github.com/Loo1015/VitaBridge">VitaBridge</a> 配套开源后端：滚动热缓存 · 远程 MCP Server · 只读 REST API</strong><br/>
-  接收 Android 客户端通过 HTTPS 同步的结构化健康数据，为个人 AI 助理提供只读查询接口
+  <strong><a href="https://github.com/Loo1015/VitaBridge">VitaBridge</a> 配套开源后端：滚动热缓存 · 远程 MCP Server · 只读 REST API · 可编程 Web 看板接口</strong><br/>
+  接收 Android 客户端通过 HTTPS 同步的结构化健康数据，为个人 AI 助理与静态 Web 看板提供只读健康查询及可控看板接口
 </p>
 
 <p align="center">
@@ -28,6 +28,7 @@
   <a href="#快速部署">快速部署</a> &nbsp;·&nbsp;
   <a href="#连接-app-与-ai-助理">连接 AI</a> &nbsp;·&nbsp;
   <a href="#mcp-工具与-api-接口">接口列表</a> &nbsp;·&nbsp;
+  <a href="#web-数据看板与-api-控制接口v1dashboard">看板接口</a> &nbsp;·&nbsp;
   <a href="#隐私与安全边界">隐私与安全</a> &nbsp;·&nbsp;
   <a href="https://vitabridge.org/legal/privacy/">隐私政策</a> &nbsp;·&nbsp;
   <a href="#本地开发">本地开发</a> &nbsp;·&nbsp;
@@ -50,7 +51,8 @@
 ## 核心特性
 
 - 🔌 **远程 MCP + 只读 REST 双协议** — 无状态 Streamable HTTP `/mcp`（9 个只读工具）与 `/v1/health/*` 共用同一查询层；提供免鉴权自描述文档 `/v1/health/guide`（支持 Markdown 与 `?format=json`）
-- 🔑 **读写隔离 & 多把只读密钥** — 手机同步使用短期 JWT（`scope=sync`，60 分钟）+ 轮换 Refresh Token；AI 助理仅持只读 `vb_mcp_*` 密钥（写接口返回 `403`），单账号默认最多 **10 把**带标签密钥，可单独撤销
+- 📊 **CORS 就绪的 Web 看板接口** — 内置可配置 `CORSMiddleware`（生产默认仅放行 `https://vitabridge.org`）与 `/v1/dashboard/*` 聚合/曲线/配置接口，支持纯静态官网直连；开启 `can_write_dashboard=true` 的密钥可推送置顶洞察卡片或调整看板布局
+- 🔑 **读写隔离 & 分级密钥** — 手机同步使用短期 JWT（`scope=sync`，60 分钟）+ 轮换 Refresh Token；AI 助理密钥默认严格只读（健康写入与账号接口恒返 `403`，`can_write_dashboard` 默认为 `false`），单账号默认最多 **10 把**带标签密钥，可单独改权或撤销
 - ⏳ **30 天滚动热缓存，非云备份** — 手机本地数据库是唯一真源；日常同步默认保留 **30 天**，按需历史补推保留 **7 天**，均按 `expires_at` 自动清理（补推不会缩短已有 30 天记录，也不产生事件通知）
 - 🔐 **可选静态加密 & 零明文邮箱** — 配置 `DATA_ENCRYPTION_KEY` 后健康明细与邮箱均以 AES-256-GCM 加密落盘；SQLite 不存明文健康数值列，邮箱查找仅存 HMAC-SHA256 哈希
 - 🐳 **单容器轻量运行** — FastAPI + SQLite WAL，无需外置数据库；Docker Compose 默认仅监听 `127.0.0.1:8000`，以非 root 只读文件系统运行（`512 MB` 内存 / `1.0` CPU 上限）
@@ -234,8 +236,22 @@ curl -sS -H "Authorization: Bearer vb_mcp_your_read_only_key" \
 
 `get_vitals` 支持的 21 个 `metric` 值：`steps`、`distance`、`active_kcal`、`total_kcal`、`resting_kcal`、`active_minutes`、`resting_hr`、`avg_hr`、`min_hr`、`max_hr`、`hrv`、`spo2`、`stress`、`hydration`、`elevation_gained`、`respiratory_rate`、`vo2_max`、`blood_pressure`、`blood_glucose`、`body_temperature`、`skin_temperature`。
 
+### Web 数据看板与 API 控制接口（`/v1/dashboard/*`）
+
+为 `https://vitabridge.org/dashboard/`（及自托管静态前端）提供单次聚合快照、轻量曲线查询与可编程看板配置（通过 `DASHBOARD_RATE_LIMIT_PER_MINUTE` 按账号限流）。`dashboard_states` 表遵循真·1A 静态加密（AAD 绑定 `{account_id}:dashboard`，无明文业务数值列）；即使某把 `vb_mcp_*` 密钥开启了 `can_write_dashboard=true`，它也**仅能更新看板视图与置顶洞察**，绝不能修改或删除底层健康记录。
+
+| 方法与路径 | 鉴权要求 | 说明 |
+| --- | --- | --- |
+| `GET /v1/dashboard/snapshot` | 账号 JWT 或任意 `vb_mcp_*` | 单次请求聚合返回账号缓存配额、看板状态、概况、睡眠、体脂趋势、运动记录、日内曲线、设备与事件流 |
+| `GET /v1/dashboard/intraday` | 账号 JWT 或任意 `vb_mcp_*` | 轻量单日日内曲线查询（`hr` / `steps` / `stress` / `spo2`），无需重载整份快照 |
+| `GET /v1/dashboard/workouts/{record_key}/series` | 账号 JWT 或任意 `vb_mcp_*` | 轻量单次运动高频曲线查询，账号 JWT 与 `vb_mcp_*` 会话均可用 |
+| `GET /v1/dashboard/state` | 账号 JWT 或任意 `vb_mcp_*` | 读取当前看板标题、默认天数、焦点指标、模块顺序、每日目标、横幅与置顶卡片 |
+| `PATCH /v1/dashboard/state`（亦支持 `PUT` / `DELETE`） | 账号 JWT 或开启 `can_write_dashboard` 的 `vb_mcp_*` | 局部更新看板布局、目标阈值或顶部状态横幅；`DELETE` 一键恢复默认看板状态 |
+| `POST /v1/dashboard/pins` | 账号 JWT 或开启 `can_write_dashboard` 的 `vb_mcp_*` | AI 助理或自动化脚本幂等置顶/更新洞察卡片（上限 20 张） |
+| `DELETE /v1/dashboard/pins/{pin_id}`（或 `DELETE /v1/dashboard/pins`） | 账号 JWT 或开启 `can_write_dashboard` 的 `vb_mcp_*` | 删除单张或清空全部置顶洞察卡片 |
+
 <details>
-<summary><strong>查看系统、认证、密钥管理、入库与账号接口（其余 19 个 HTTP 端点）</strong></summary>
+<summary><strong>查看系统、认证、密钥管理、入库与账号接口（其余 20 个 HTTP 端点）</strong></summary>
 
 | 分类 | 方法与路径 | 鉴权 | 说明 |
 | --- | --- | --- | --- |
@@ -250,9 +266,10 @@ curl -sS -H "Authorization: Bearer vb_mcp_your_read_only_key" \
 | 认证 | `POST /v1/auth/login` | 公开* | 匿名账号恢复会话（需开启 `AUTH_ALLOW_ANONYMOUS`） |
 | 认证 | `POST /v1/auth/refresh` | 公开 | 轮换 `refresh_token` 并换取新 `access_token` |
 | 认证 | `POST /v1/auth/logout` | Sync JWT | 吊销 Refresh Token |
-| 密钥 | `GET /v1/mcp/tokens` | Sync JWT | 列出当前账号下生效的只读 `vb_mcp_*` 密钥（仅返回掩码前缀与标签） |
-| 密钥 | `POST /v1/mcp/tokens` | Sync JWT | 新建一把带标签的只读 `vb_mcp_*` 密钥（明文仅返回一次） |
-| 密钥 | `DELETE /v1/mcp/tokens/{token_id}` | Sync JWT | 单独撤销指定只读密钥，不影响其他 Agent |
+| 密钥 | `GET /v1/mcp/tokens` | Sync JWT | 列出当前账号下生效的 `vb_mcp_*` 密钥（掩码前缀、标签与 `can_write_dashboard` 状态） |
+| 密钥 | `POST /v1/mcp/tokens` | Sync JWT | 新建一把带标签的 `vb_mcp_*` 密钥（可选 `can_write_dashboard`，默认 `false`，明文仅返回一次） |
+| 密钥 | `PATCH /v1/mcp/tokens/{token_id}` | Sync JWT | 动态修改单把密钥的标签或切换 `can_write_dashboard` 看板写权限 |
+| 密钥 | `DELETE /v1/mcp/tokens/{token_id}` | Sync JWT | 单独撤销指定密钥，不影响其他 Agent |
 | 密钥 | `GET /v1/mcp/credentials` | Sync JWT | 查询密钥摘要、配额与 `available_from` |
 | 密钥 | `POST /v1/mcp/credentials/rotate` | Sync JWT | 一次性撤销全部旧密钥并生成 1 把新密钥 |
 | 入库 | `POST /v1/ingest` | Sync JWT | 原子批量 UPSERT（支持 `gzip`，按 `delivery_id` 幂等，单批 `≤ 500` 条 / `≤ 1 MiB`，单条 `≤ 256 KiB`） |

@@ -6,6 +6,7 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.openapi.utils import get_openapi
 from fastapi.responses import JSONResponse
 from starlette.middleware.base import BaseHTTPMiddleware
@@ -16,6 +17,7 @@ from app.auth.router import router as auth_router
 from app.auth.security import SlidingWindowRateLimiter
 from app.config import Settings, get_settings
 from app.crypto import PayloadCipher, PayloadCryptoError
+from app.dashboard import router as dashboard_router
 from app.db.session import Database
 from app.diagnostics import DiagnosticReportRequest
 from app.diagnostics import router as diagnostics_router
@@ -81,6 +83,13 @@ def create_app(settings: Settings | None = None, *, mailer: Mailer | None = None
         )
         if cfg.ingest_rate_limit_per_hour > 0
         else None,
+        dashboard_account_limiter=SlidingWindowRateLimiter(
+            cfg.dashboard_rate_limit_per_minute,
+            window_seconds=60.0,
+            max_keys=10_000,
+        )
+        if cfg.dashboard_rate_limit_per_minute > 0
+        else None,
     )
 
     mcp_server = build_mcp_server(runtime)
@@ -111,14 +120,27 @@ def create_app(settings: Settings | None = None, *, mailer: Mailer | None = None
         version="0.1.0",
         description=(
             "Open-source rolling hot-cache server for VitaBridge exposing email/password "
-            "(and optional anonymous) accounts, read-only REST APIs (/v1/health/*), and stateless "
-            "remote MCP (/mcp). HTTPS transport + optional AES-256-GCM database payload encryption "
-            "at rest (NOT end-to-end encrypted)."
+            "(and optional anonymous) accounts, read-only REST APIs (/v1/health/*), programmable "
+            "Web Dashboard APIs (/v1/dashboard/*), and stateless remote MCP (/mcp). HTTPS transport "
+            "+ optional AES-256-GCM database payload encryption at rest (NOT end-to-end encrypted)."
         ),
         lifespan=lifespan,
     )
     app.state.runtime = runtime
     app.add_middleware(SecurityHeadersMiddleware)
+    cors_origins = cfg.parsed_cors_allow_origins()
+    cors_regex = cfg.cors_allow_origin_regex.strip() or None
+    if cors_origins or cors_regex:
+        app.add_middleware(
+            CORSMiddleware,
+            allow_origins=cors_origins,
+            allow_origin_regex=cors_regex,
+            allow_credentials=False,
+            allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+            allow_headers=["Authorization", "Content-Type", "Accept", "If-None-Match"],
+            expose_headers=["ETag", "Retry-After"],
+            max_age=600,
+        )
     app.add_middleware(McpPathRewriteMiddleware)
 
     # Privacy-hardened exception handlers: NEVER log request bodies, headers, or query strings.
@@ -180,6 +202,7 @@ def create_app(settings: Settings | None = None, *, mailer: Mailer | None = None
     app.include_router(auth_router)
     app.include_router(ingest_router)
     app.include_router(health_router)
+    app.include_router(dashboard_router)
     app.include_router(diagnostics_router)
     app.include_router(updates_router)
     app.include_router(admin_router)
