@@ -1,0 +1,126 @@
+name: Docker Publish
+
+on:
+  push:
+    branches: ["main"]
+    paths:
+      - "Dockerfile"
+      - ".dockerignore"
+      - "pyproject.toml"
+      - "uv.lock"
+      - "app/**"
+      - "deploy/**"
+      - ".github/workflows/docker.yml"
+    tags:
+      - "v*"
+  pull_request:
+    branches: ["main"]
+    paths:
+      - "Dockerfile"
+      - ".dockerignore"
+      - "pyproject.toml"
+      - "uv.lock"
+      - "app/**"
+      - "deploy/**"
+      - "scripts/init-selfhost.sh"
+      - ".env.selfhost.example"
+      - ".github/workflows/docker.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: docker-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    name: Verify Code, Caddyfile & Compose Stacks
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.12"
+          enable-cache: true
+
+      - name: Install dependencies
+        run: uv sync --frozen --group dev
+
+      - name: Lint with ruff
+        run: uv run ruff check app tests scripts
+
+      - name: Verify OpenAPI v1 snapshot
+        run: uv run python scripts/export_openapi.py --check
+
+      - name: Run pytest
+        run: uv run pytest -q
+
+      - name: Check init-selfhost.sh syntax
+        run: bash -n scripts/init-selfhost.sh
+
+      - name: Validate deploy/Caddyfile
+        run: |
+          docker run --rm \
+            -e VITABRIDGE_DOMAIN=vb.example.com \
+            -v "$PWD/deploy/Caddyfile:/etc/caddy/Caddyfile:ro" \
+            caddy:2-alpine caddy validate --config /etc/caddy/Caddyfile
+
+      - name: Validate Compose stacks
+        env:
+          VITABRIDGE_ENV_FILE: ../.env.selfhost.example
+          CLOUDFLARE_TUNNEL_TOKEN: ci-placeholder-token
+        run: |
+          docker compose --env-file .env.selfhost.example -f deploy/compose.selfhost.yml config -q
+          docker compose --env-file .env.selfhost.example -f deploy/compose.selfhost.yml -f deploy/compose.cloudflared.yml config -q
+          docker compose --env-file .env.selfhost.example -f deploy/compose.selfhost.yml -f deploy/compose.caddy.yml config -q
+
+  publish:
+    name: Build & Push Multi-Arch Image
+    needs: verify
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Normalize lowercase GHCR image name
+        run: echo "IMAGE_NAME=ghcr.io/${GITHUB_REPOSITORY,,}" >> "$GITHUB_ENV"
+
+      - uses: docker/setup-qemu-action@v3
+
+      - uses: docker/setup-buildx-action@v3
+
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Extract Docker metadata
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ env.IMAGE_NAME }}
+          flavor: |
+            latest=false
+          tags: |
+            type=raw,value=latest,enable={{is_default_branch}}
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+            type=sha,prefix=sha-
+
+      - name: Build and push
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max

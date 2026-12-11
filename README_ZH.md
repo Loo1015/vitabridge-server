@@ -25,7 +25,7 @@
 
 <p align="center">
   <a href="https://vitabridge.org/">官网</a> &nbsp;·&nbsp;
-  <a href="#快速部署">快速部署</a> &nbsp;·&nbsp;
+  <a href="#快速部署5-分钟自托管">快速部署</a> &nbsp;·&nbsp;
   <a href="#连接-app-与-ai-助理">连接 AI</a> &nbsp;·&nbsp;
   <a href="#mcp-工具与-api-接口">接口列表</a> &nbsp;·&nbsp;
   <a href="#web-数据看板与-api-控制接口v1dashboard">看板接口</a> &nbsp;·&nbsp;
@@ -55,57 +55,57 @@
 - 🔑 **读写隔离 & 分级密钥** — 手机同步使用短期 JWT（`scope=sync`，60 分钟）+ 轮换 Refresh Token；AI 助理密钥默认严格只读（健康写入与账号接口恒返 `403`，`can_write_dashboard` 默认为 `false`），单账号默认最多 **10 把**带标签密钥，可单独改权或撤销
 - ⏳ **30 天滚动热缓存，非云备份** — 手机本地数据库是唯一真源；日常同步默认保留 **30 天**，按需历史补推保留 **7 天**，均按 `expires_at` 自动清理（补推不会缩短已有 30 天记录，也不产生事件通知）
 - 🔐 **可选静态加密 & 零明文邮箱** — 配置 `DATA_ENCRYPTION_KEY` 后健康明细与邮箱均以 AES-256-GCM 加密落盘；SQLite 不存明文健康数值列，邮箱查找仅存 HMAC-SHA256 哈希
-- 🐳 **单容器轻量运行** — FastAPI + SQLite WAL，无需外置数据库；Docker Compose 默认仅监听 `127.0.0.1:8000`，以非 root 只读文件系统运行（`512 MB` 内存 / `1.0` CPU 上限）
+- 🐳 **单容器轻量运行** — FastAPI + SQLite WAL，提供 GHCR 多架构预构建镜像（`linux/amd64`、`linux/arm64`），无需外置数据库；默认仅监听 `127.0.0.1:8000`，以非 root 只读文件系统运行（`512 MB` 内存 / `1.0` CPU 上限）
 
 ---
 
-## 快速部署
+## 快速部署（5 分钟自托管）
 
-> 环境要求：Linux VPS + Docker Engine（含 Compose 插件）+ 指向该主机的域名（HTTPS 必需）。
+> 环境要求：Docker Engine（含 `docker compose` 插件）、`git`，以及一个域名（或 Tailscale `*.ts.net` 地址）。完整方案对比、备份与排障见 **[`docs/SELF_HOSTING_ZH.md`](docs/SELF_HOSTING_ZH.md)**。
 
-### 1. 生成配置与密钥
+### 1. 生成 `.env` 配置与随机密钥
 
 ```bash
 git clone https://github.com/Loo1015/vitabridge-server.git
 cd vitabridge-server
-cp .env.example .env
 
-# 生成随机密钥并写入 .env 对应字段
-python3 -c "import secrets; print('JWT_SECRET=' + secrets.token_urlsafe(48))"
-python3 -c "import secrets; print('DATA_ENCRYPTION_KEY=' + secrets.token_hex(32))"
+# 自动生成 chmod 600 的 .env：含随机 64 位 hex JWT_SECRET 与 DATA_ENCRYPTION_KEY、
+# 免邮箱匿名认证（AUTH_ALLOW_ANONYMOUS=true）以及个人专属 VB-... 邀请码
+./scripts/init-selfhost.sh
 ```
 
-编辑 `.env`，将 `PUBLIC_BASE_URL` 改为你的实际域名（如 `https://api.your-domain.com`），再按使用场景**二选一**配置认证模式：
-
-> [!IMPORTANT]
-> `docker-compose.yml` 默认以 `APP_ENV=production` 启动。生产模式下如果保留默认的 `AUTH_ALLOW_EMAIL=true` 与 `MAIL_PROVIDER=console`，容器会在启动校验阶段直接退出——请务必完成下方 A 或 B 其中一项。
-
-**方案 A：个人自用（免配邮箱，最快）**
-
-```env
-AUTH_ALLOW_EMAIL=false
-AUTH_ALLOW_ANONYMOUS=true
-```
-
-客户端将生成 `account_id` + `recovery_code`（零邮箱收集）。
-
-**方案 B：多人或公开节点（邮箱验证码 + 密码）**
-
-```env
-AUTH_ALLOW_EMAIL=true
-AUTH_ALLOW_ANONYMOUS=false
-MAIL_PROVIDER=smtp   # 或 resend
-MAIL_FROM=noreply@your-domain.com
-# 可选：填写 INVITE_CODE 限制仅受邀用户注册
-INVITE_CODE=
-```
-
-同时按 `.env.example` 补齐 `SMTP_HOST` / `SMTP_USERNAME` / `SMTP_PASSWORD`（支持阿里云邮件推送 465 SSL、Brevo、AWS SES 等）或 `RESEND_API_KEY`（纯 443 HTTPS，免开邮件端口）。
-
-### 2. 启动容器并体检
+也支持非交互参数一键生成（可选模式：`tunnel`、`caddy`、`tailscale`、`proxy`）：
 
 ```bash
-docker compose up -d --build
+./scripts/init-selfhost.sh --mode caddy --domain vb.example.com --non-interactive
+```
+
+### 2. 按接入方式启动
+
+- **Cloudflare Tunnel（免开端口 — 家庭 NAS / 无公网 IP 首选）** — 在 `.env` 填入 `CLOUDFLARE_TUNNEL_TOKEN`，将域名指向 `http://vitabridge-server:8000`，并在 Cloudflare 开启 **Always Use HTTPS**：
+
+  ```bash
+  docker compose --env-file .env -f deploy/compose.selfhost.yml -f deploy/compose.cloudflared.yml up -d
+  ```
+
+- **Caddy v2（自动 HTTPS — 有公网 80/443 端口的 Linux VPS）**：
+
+  ```bash
+  docker compose --env-file .env -f deploy/compose.selfhost.yml -f deploy/compose.caddy.yml up -d
+  ```
+
+- **Tailscale Serve / Funnel**：
+
+  ```bash
+  docker compose --env-file .env -f deploy/compose.selfhost.yml up -d
+  tailscale serve --bg 8000   # 仅 Tailscale 私网访问；如需公网 HTTPS 改用 tailscale funnel --bg 8000
+  ```
+
+- **宿主机已有 Nginx**：先启动 `compose.selfhost.yml`，再按下方步骤配置宿主机 Nginx。
+
+检查服务状态：
+
+```bash
 curl -sS http://127.0.0.1:8000/healthz
 ```
 
@@ -115,32 +115,52 @@ curl -sS http://127.0.0.1:8000/healthz
 {"status":"ok","version":"0.1.0","encryption_enabled":true,"retention_days":30,"backfill_retention_days":7}
 ```
 
-### 3. 配置 Nginx 反代与 HTTPS（Ubuntu / Debian）
+### 手动源码构建与宿主机 Nginx
 
-仓库内置了隐私加固模板 [`nginx.conf.example`](nginx.conf.example)（强制 TLS 1.2/1.3、仅记录 `$uri` 剥离全部 query string、IP 掩码与边缘限流）：
+如需配置多人邮箱验证码注册、直接基于源码构建（根目录 `docker-compose.yml` + `./data:/app/data`），或使用宿主机 Nginx + Certbot：
 
-```bash
-# 1. 安装 Nginx 与 Certbot
-sudo apt update && sudo apt install -y nginx certbot python3-certbot-nginx
-sudo mkdir -p /var/www/certbot
+<details>
+<summary><strong>展开手动配置 <code>.env</code>、源码构建与 <code>nginx.conf.example</code> 步骤</strong></summary>
 
-# 2. 申请首次证书（确保 80 / 443 端口已放行，并替换为你的域名）
-sudo certbot certonly --standalone \
-  --pre-hook "systemctl stop nginx" \
-  --post-hook "systemctl start nginx" \
-  -d api.your-domain.com
+1. 复制 `.env.example`（多人邮箱）或 `.env.selfhost.example`（个人免邮箱）为 `.env`，填入 `PUBLIC_BASE_URL` 并生成密钥：
 
-# 3. 启用反代配置
-sudo cp nginx.conf.example /etc/nginx/sites-available/vitabridge.conf
-sudo sed -i 's/api\.example\.com/api.your-domain.com/g' /etc/nginx/sites-available/vitabridge.conf
-sudo ln -sf /etc/nginx/sites-available/vitabridge.conf /etc/nginx/sites-enabled/vitabridge.conf
-sudo nginx -t && sudo systemctl reload nginx
+   ```bash
+   cp .env.example .env
+   python3 -c "import secrets; print('JWT_SECRET=' + secrets.token_hex(32))"
+   python3 -c "import secrets; print('DATA_ENCRYPTION_KEY=' + secrets.token_hex(32))"
+   ```
 
-# 4. 验证自动续期
-sudo certbot renew --dry-run
-```
+   按场景**二选一**配置认证模式（`APP_ENV=production` 下若同时保留 `AUTH_ALLOW_EMAIL=true` 与 `MAIL_PROVIDER=console`，启动校验会直接退出）：
 
-> 首次签发生效后，可运行 `sudo certbot certonly --webroot -w /var/www/certbot -d api.your-domain.com --deploy-hook "systemctl reload nginx"` 切换为不停机续期（模板的 80 端口已放行 `/.well-known/acme-challenge/`）。
+   - **个人免邮箱**：`AUTH_ALLOW_EMAIL=false`、`AUTH_ALLOW_ANONYMOUS=true`，并将 `INVITE_CODE` 改为非占位符的个人邀请码。
+   - **多人邮箱验证码 + 密码**：`AUTH_ALLOW_EMAIL=true`、`AUTH_ALLOW_ANONYMOUS=false`、`MAIL_PROVIDER=smtp`（或 `resend`）、`MAIL_FROM`，并补齐 SMTP（`SMTP_HOST` / `SMTP_USERNAME` / `SMTP_PASSWORD`）或 `RESEND_API_KEY`。
+
+2. 本地源码构建启动：
+
+   ```bash
+   docker compose up -d --build
+   curl -sS http://127.0.0.1:8000/healthz
+   ```
+
+3. 在 Ubuntu/Debian 安装 [`nginx.conf.example`](nginx.conf.example) + Certbot（强制 TLS 1.2/1.3、仅记录 `$uri` 剥离 query string、IP 掩码与边缘限流）：
+
+   ```bash
+   sudo apt update && sudo apt install -y nginx certbot python3-certbot-nginx
+   sudo mkdir -p /var/www/certbot
+   sudo certbot certonly --standalone \
+     --pre-hook "systemctl stop nginx" \
+     --post-hook "systemctl start nginx" \
+     -d api.your-domain.com
+   sudo cp nginx.conf.example /etc/nginx/sites-available/vitabridge.conf
+   sudo sed -i 's/api\.example\.com/api.your-domain.com/g' /etc/nginx/sites-available/vitabridge.conf
+   sudo ln -sf /etc/nginx/sites-available/vitabridge.conf /etc/nginx/sites-enabled/vitabridge.conf
+   sudo nginx -t && sudo systemctl reload nginx
+   sudo certbot renew --dry-run
+   ```
+
+   首次签发生效后，可运行 `sudo certbot certonly --webroot -w /var/www/certbot -d api.your-domain.com --deploy-hook "systemctl reload nginx"` 切换为不停机续期。
+
+</details>
 
 > [!WARNING]
 > **请妥善保管 `DATA_ENCRYPTION_KEY`**：更换或丢失该密钥会导致服务器上已加密的历史缓存无法解密（返回 `payload_decryption_error`）。手机本地数据不受影响，清空服务端缓存并重新同步即可恢复。
@@ -284,10 +304,10 @@ curl -sS -H "Authorization: Bearer vb_mcp_your_read_only_key" \
 
 > **本服务不是端到端加密（E2EE）。**
 
-- **传输与静态加密**：生产环境通过 Nginx 强制 HTTPS（TLS 1.2/1.3）；配置 `DATA_ENCRYPTION_KEY` 后，数据库中的健康 `payload_json` 与邮箱字段采用 **AES-256-GCM**（随机 96-bit nonce + AAD 绑定账号与记录类型）加密存储。由于服务端需要在内存中短暂解密以执行范围聚合查询，**静态加密可防 SQLite 文件离线泄露，无法防备已被入侵的在线 VPS 或服务器运维者**——如需零第三方信任，请自托管，或在 App 内改用离线本地 JSONL 导出。
+- **传输与静态加密**：生产环境通过 Caddy、Cloudflare Tunnel、Tailscale 或 Nginx 强制 HTTPS（TLS 1.2/1.3）；配置 `DATA_ENCRYPTION_KEY` 后，数据库中的健康 `payload_json` 与邮箱字段采用 **AES-256-GCM**（随机 96-bit nonce + AAD 绑定账号与记录类型）加密存储。由于服务端需要在内存中短暂解密以执行范围聚合查询，**静态加密可防 SQLite 文件离线泄露，无法防备已被入侵的在线 VPS 或服务器运维者**——如需零第三方信任，请自托管，或在 App 内改用离线本地 JSONL 导出。
 - **入库过滤与可选字段**：入库时按大小写无关规则递归剔除身份与通信隐私字段（蓝牙 MAC、姓名、电话、邮箱、头像、通知正文、闹钟、表盘文件）以及非结构化原始 GPS / 传感器键（`route`、`coordinates`、`lat`/`lng`、`samples`、`hr_series`、`speed_samples`、`deltas` 等）。仅接受有界的结构化字段：**运动手写备注**与**简化轨迹 `route_points`**（上限 300 点、App 端默认裁掉起终点各 200 米，服务端仅允许出现在顶层运动记录）均为**默认关闭的可选项**；分钟级日内曲线与高频运动曲线仅保存在日常滚动缓存窗口内。
 - **账号与凭据**：密码使用 **Argon2id** 哈希；只读 `vb_mcp_*` 密钥仅存 **SHA-256** 哈希；邮箱不存明文（仅保留用于唯一索引的 HMAC-SHA256 哈希与加密后的掩码展示字段）。
-- **零正文 / Token 日志**：Uvicorn 以 `--no-access-log` 运行，异常处理器仅记录 HTTP 方法、路径与异常类名；`nginx.conf.example` 仅记录 `$uri`（彻底剥离 query string）、掩码 IP（IPv4 `/24`、IPv6 `/48`），不记录 `Authorization` 或 `Cookie`。
+- **零正文 / Token 日志**：Uvicorn 以 `--no-access-log` 运行，异常处理器仅记录 HTTP 方法、路径与异常类名；[`nginx.conf.example`](nginx.conf.example) 与 [`deploy/Caddyfile`](deploy/Caddyfile) 均在访问日志中彻底剥离 query string、掩码 IP（IPv4 `/24`、IPv6 `/48`），不记录 `Authorization`、`Cookie` 或 `Referer`。
 - **防爆与随时可删**：`POST /v1/ingest` 采用流式读体与有界 gzip 解压（防压缩包炸弹），拒绝 `NaN`/`Infinity` 与超深嵌套 JSON；随时可在 App 内一键清空云端缓存或物理注销账号，不影响手机本地记录。
 - **隐私政策**：详见 [PRIVACY.md](PRIVACY.md) 与官网完整条款 [vitabridge.org/legal/privacy/](https://vitabridge.org/legal/privacy/)。
 

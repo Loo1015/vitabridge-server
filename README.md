@@ -25,7 +25,7 @@
 
 <p align="center">
   <a href="https://vitabridge.org/en/">Website</a> &nbsp;·&nbsp;
-  <a href="#quick-start">Quick Start</a> &nbsp;·&nbsp;
+  <a href="#quick-start-5-minute-self-hosting">Quick Start</a> &nbsp;·&nbsp;
   <a href="#connect-app--ai-assistants">Connect AI</a> &nbsp;·&nbsp;
   <a href="#mcp-tools--api-reference">API Reference</a> &nbsp;·&nbsp;
   <a href="#programmable-web-dashboard-api-v1dashboard">Dashboard API</a> &nbsp;·&nbsp;
@@ -57,57 +57,57 @@
 - 🔑 **Strict Read/Write Separation & Scoped Keys** — Mobile sync uses short-lived JWTs (`scope=sync`, 60 min) + rotating refresh tokens; AI assistants default to strictly read-only `vb_mcp_*` keys (health ingest and account mutations always return `403`, and `can_write_dashboard` defaults to `false`), up to **10 labeled keys** per account that can be scoped or revoked independently
 - ⏳ **30-Day Rolling Hot Cache (Not a Backup)** — Your phone's local database is the sole source of truth; live syncs expire after **30 days** and on-demand historical backfills after **7 days**, purged by `expires_at` (backfills never shorten existing 30-day records or emit events)
 - 🔐 **Optional Encryption at Rest & No Plaintext Emails** — Setting `DATA_ENCRYPTION_KEY` encrypts health payloads and emails with AES-256-GCM; SQLite stores zero plaintext numeric health columns, and email lookups use HMAC-SHA256 hashes
-- 🐳 **Single Lightweight Container** — FastAPI + SQLite WAL with no external database; Docker Compose binds `127.0.0.1:8000` only and runs as an unprivileged user on a read-only filesystem (`512 MB` RAM / `1.0` CPU limit)
+- 🐳 **Single Lightweight Container** — FastAPI + SQLite WAL with prebuilt multi-arch GHCR images (`linux/amd64`, `linux/arm64`) and no external database; binds `127.0.0.1:8000` only and runs as an unprivileged user on a read-only filesystem (`512 MB` RAM / `1.0` CPU limit)
 
 ---
 
-## Quick Start
+## Quick Start (5-Minute Self-Hosting)
 
-> Requirements: a Linux VPS, Docker Engine with the Compose plugin, and a domain pointing to the server (HTTPS required).
+> Requirements: Docker Engine with the Compose plugin (`docker compose`), `git`, and a domain (or Tailscale `*.ts.net` hostname). Full details and troubleshooting live in **[`docs/SELF_HOSTING.md`](docs/SELF_HOSTING.md)**.
 
-### 1. Configure `.env` and Generate Secrets
+### 1. Generate `.env` and Secrets
 
 ```bash
 git clone https://github.com/Loo1015/vitabridge-server.git
 cd vitabridge-server
-cp .env.example .env
 
-# Generate strong secrets and paste them into .env
-python3 -c "import secrets; print('JWT_SECRET=' + secrets.token_urlsafe(48))"
-python3 -c "import secrets; print('DATA_ENCRYPTION_KEY=' + secrets.token_hex(32))"
+# Generates .env (chmod 600) with random 64-hex JWT_SECRET & DATA_ENCRYPTION_KEY,
+# personal no-mail auth (AUTH_ALLOW_ANONYMOUS=true), and a VB-... INVITE_CODE.
+./scripts/init-selfhost.sh
 ```
 
-Update `PUBLIC_BASE_URL` in `.env` (for example `https://api.your-domain.com`), then pick **one** authentication mode:
-
-> [!IMPORTANT]
-> `docker-compose.yml` sets `APP_ENV=production`. In production, keeping the default `AUTH_ALLOW_EMAIL=true` together with `MAIL_PROVIDER=console` exits immediately on startup validation—configure either Option A or Option B below before starting.
-
-**Option A: Personal self-hosting (no mail server required)**
-
-```env
-AUTH_ALLOW_EMAIL=false
-AUTH_ALLOW_ANONYMOUS=true
-```
-
-Accounts use a generated `account_id` + `recovery_code` with zero email collected.
-
-**Option B: Multi-user or public node (email OTP + password)**
-
-```env
-AUTH_ALLOW_EMAIL=true
-AUTH_ALLOW_ANONYMOUS=false
-MAIL_PROVIDER=smtp   # or resend
-MAIL_FROM=noreply@your-domain.com
-# Optional: gate registration behind an invite code
-INVITE_CODE=
-```
-
-Fill in either `SMTP_HOST` / `SMTP_USERNAME` / `SMTP_PASSWORD` (works with Aliyun DirectMail 465 SSL, Brevo, AWS SES, etc.) or `RESEND_API_KEY` (HTTPS port 443, no mail port needed) following `.env.example`.
-
-### 2. Start the Container & Check Health
+Or run non-interactively (modes: `tunnel`, `caddy`, `tailscale`, `proxy`):
 
 ```bash
-docker compose up -d --build
+./scripts/init-selfhost.sh --mode caddy --domain vb.example.com --non-interactive
+```
+
+### 2. Start with Your Preferred Ingress
+
+- **Cloudflare Tunnel (no open ports — NAS / behind CGNAT)** — add `CLOUDFLARE_TUNNEL_TOKEN` in `.env`, point the tunnel hostname to `http://vitabridge-server:8000`, and enable **Always Use HTTPS** in Cloudflare:
+
+  ```bash
+  docker compose --env-file .env -f deploy/compose.selfhost.yml -f deploy/compose.cloudflared.yml up -d
+  ```
+
+- **Caddy v2 (automatic HTTPS — Linux VPS with ports 80/443)**:
+
+  ```bash
+  docker compose --env-file .env -f deploy/compose.selfhost.yml -f deploy/compose.caddy.yml up -d
+  ```
+
+- **Tailscale Serve / Funnel**:
+
+  ```bash
+  docker compose --env-file .env -f deploy/compose.selfhost.yml up -d
+  tailscale serve --bg 8000   # private tailnet only, or `tailscale funnel --bg 8000` for public HTTPS
+  ```
+
+- **Existing host Nginx**: start `compose.selfhost.yml` and follow the host Nginx steps below.
+
+Verify health:
+
+```bash
 curl -sS http://127.0.0.1:8000/healthz
 ```
 
@@ -117,32 +117,52 @@ Expected response:
 {"status":"ok","version":"0.1.0","encryption_enabled":true,"retention_days":30,"backfill_retention_days":7}
 ```
 
-### 3. Reverse Proxy & HTTPS (Nginx + Certbot on Ubuntu/Debian)
+### Manual Source Build & Host Nginx
 
-[`nginx.conf.example`](nginx.conf.example) includes TLS 1.2/1.3 hardening, query-string-free access logs (`$uri` only), IP masking, and edge rate limits:
+For multi-user email OTP setups, building directly from source (`docker-compose.yml` with `./data:/app/data`), or terminating TLS with host Nginx:
 
-```bash
-# 1. Install Nginx and Certbot
-sudo apt update && sudo apt install -y nginx certbot python3-certbot-nginx
-sudo mkdir -p /var/www/certbot
+<details>
+<summary><strong>Manual <code>.env</code> setup, source build &amp; <code>nginx.conf.example</code> instructions</strong></summary>
 
-# 2. Issue the initial certificate (open ports 80/443 and replace with your domain)
-sudo certbot certonly --standalone \
-  --pre-hook "systemctl stop nginx" \
-  --post-hook "systemctl start nginx" \
-  -d api.your-domain.com
+1. Copy `.env.example` (multi-user email) or `.env.selfhost.example` (personal no-mail) to `.env`, set `PUBLIC_BASE_URL`, and generate secrets:
 
-# 3. Install the Nginx config
-sudo cp nginx.conf.example /etc/nginx/sites-available/vitabridge.conf
-sudo sed -i 's/api\.example\.com/api.your-domain.com/g' /etc/nginx/sites-available/vitabridge.conf
-sudo ln -sf /etc/nginx/sites-available/vitabridge.conf /etc/nginx/sites-enabled/vitabridge.conf
-sudo nginx -t && sudo systemctl reload nginx
+   ```bash
+   cp .env.example .env
+   python3 -c "import secrets; print('JWT_SECRET=' + secrets.token_hex(32))"
+   python3 -c "import secrets; print('DATA_ENCRYPTION_KEY=' + secrets.token_hex(32))"
+   ```
 
-# 4. Verify auto-renewal
-sudo certbot renew --dry-run
-```
+   Pick **one** authentication mode (in `APP_ENV=production`, keeping `AUTH_ALLOW_EMAIL=true` with `MAIL_PROVIDER=console` exits on startup validation):
 
-> Once the initial certificate is active, you can switch renewal to zero-downtime webroot mode with `sudo certbot certonly --webroot -w /var/www/certbot -d api.your-domain.com --deploy-hook "systemctl reload nginx"` (port 80 already serves `/.well-known/acme-challenge/`).
+   - **Personal no-mail**: `AUTH_ALLOW_EMAIL=false`, `AUTH_ALLOW_ANONYMOUS=true`, and a non-placeholder `INVITE_CODE`.
+   - **Multi-user email OTP + password**: `AUTH_ALLOW_EMAIL=true`, `AUTH_ALLOW_ANONYMOUS=false`, `MAIL_PROVIDER=smtp` (or `resend`), `MAIL_FROM`, plus SMTP (`SMTP_HOST` / `SMTP_USERNAME` / `SMTP_PASSWORD`) or `RESEND_API_KEY`.
+
+2. Build and start from source:
+
+   ```bash
+   docker compose up -d --build
+   curl -sS http://127.0.0.1:8000/healthz
+   ```
+
+3. Install [`nginx.conf.example`](nginx.conf.example) + Certbot on Ubuntu/Debian (TLS 1.2/1.3, `$uri`-only logs, IP masking, and edge rate limits):
+
+   ```bash
+   sudo apt update && sudo apt install -y nginx certbot python3-certbot-nginx
+   sudo mkdir -p /var/www/certbot
+   sudo certbot certonly --standalone \
+     --pre-hook "systemctl stop nginx" \
+     --post-hook "systemctl start nginx" \
+     -d api.your-domain.com
+   sudo cp nginx.conf.example /etc/nginx/sites-available/vitabridge.conf
+   sudo sed -i 's/api\.example\.com/api.your-domain.com/g' /etc/nginx/sites-available/vitabridge.conf
+   sudo ln -sf /etc/nginx/sites-available/vitabridge.conf /etc/nginx/sites-enabled/vitabridge.conf
+   sudo nginx -t && sudo systemctl reload nginx
+   sudo certbot renew --dry-run
+   ```
+
+   Once the initial certificate is active, switch renewal to zero-downtime webroot mode with `sudo certbot certonly --webroot -w /var/www/certbot -d api.your-domain.com --deploy-hook "systemctl reload nginx"`.
+
+</details>
 
 > [!WARNING]
 > **Keep `DATA_ENCRYPTION_KEY` safe**: rotating or losing it prevents decrypting existing encrypted cache rows (`payload_decryption_error`). Your phone's local database is unaffected—clear cloud cache and re-sync to recover.
@@ -286,10 +306,10 @@ Powers static Web Dashboards (such as `https://vitabridge.org/dashboard/`) with 
 
 > **This server is NOT end-to-end encrypted (E2EE).**
 
-- **Transport & at-rest encryption**: Production deployments enforce HTTPS (TLS 1.2/1.3) via Nginx. When `DATA_ENCRYPTION_KEY` is set, stored health `payload_json` and email values are encrypted with **AES-256-GCM** (random 96-bit nonce, AAD bound to account and record type). Because the server briefly decrypts payloads in memory to compute date-range aggregations, **encryption at rest protects against offline SQLite file leaks, not against a compromised live VPS or server operator**. For zero third-party trust, self-host with Docker or use the app's offline JSONL export.
+- **Transport & at-rest encryption**: Production deployments enforce HTTPS (TLS 1.2/1.3) via Caddy, Cloudflare Tunnel, Tailscale, or Nginx. When `DATA_ENCRYPTION_KEY` is set, stored health `payload_json` and email values are encrypted with **AES-256-GCM** (random 96-bit nonce, AAD bound to account and record type). Because the server briefly decrypts payloads in memory to compute date-range aggregations, **encryption at rest protects against offline SQLite file leaks, not against a compromised live VPS or server operator**. For zero third-party trust, self-host with Docker or use the app's offline JSONL export.
 - **Ingest filtering & opt-in fields**: Identity and communications PII (Bluetooth MAC addresses, real names, phone numbers, emails, avatars, notification bodies, alarms, watchface files) and legacy unstructured GPS/sensor keys (`route`, `coordinates`, `lat`/`lng`, `samples`, `hr_series`, `speed_samples`, `deltas`, etc.) are stripped recursively (case-insensitive) on ingest. Only bounded structured fields are accepted: **free-text workout notes** and **simplified `route_points`** (`<= 300` points, trimmed 200 m at each endpoint by the app, allowed only on top-level exercise sessions) are **off by default**. Intraday and high-frequency workout curves live only inside the rolling live cache window.
 - **Accounts & credentials**: Passwords use **Argon2id**; read-only `vb_mcp_*` keys are stored as **SHA-256** hashes; emails are never stored in plaintext (only an HMAC-SHA256 unique lookup hash and an encrypted value for masked display).
-- **No body or token logging**: Uvicorn runs with `--no-access-log`, exception handlers log only method, path, and exception class name, and `nginx.conf.example` logs `$uri` (stripping all query strings), masks IPs (IPv4 `/24`, IPv6 `/48`), and omits `Authorization` and `Cookie`.
+- **No body or token logging**: Uvicorn runs with `--no-access-log`, exception handlers log only method, path, and exception class name, and both [`nginx.conf.example`](nginx.conf.example) and [`deploy/Caddyfile`](deploy/Caddyfile) strip all query strings from access logs, mask IPs (IPv4 `/24`, IPv6 `/48`), and omit `Authorization`, `Cookie`, and `Referer`.
 - **Bounded ingest & full deletion**: `POST /v1/ingest` streams request bodies with strict compressed and decompressed byte caps (anti-zip-bomb), rejecting `NaN`/`Infinity` and overly deep JSON. Users can wipe all cached cloud data or delete their account at any time without affecting local phone data.
 - **Privacy Policy**: See [PRIVACY.md](PRIVACY.md) and the full policy at [vitabridge.org/en/legal/privacy/](https://vitabridge.org/en/legal/privacy/).
 

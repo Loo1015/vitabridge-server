@@ -74,18 +74,19 @@ async def get_db_session(runtime: AppRuntime = Depends(get_runtime)):
 
 def client_ip(request: Request, settings: Settings) -> str:
     if settings.trust_proxy_headers:
-        # Prefer X-Real-IP, which single-hop reverse proxies (Nginx/Caddy) overwrite
-        # unconditionally with the TCP peer address ($remote_addr), preventing spoofing.
+        forwarded = request.headers.get("x-forwarded-for")
+        if forwarded:
+            # Prefer the rightmost non-empty hop appended/overwritten by the trusted edge or
+            # reverse proxy (Nginx, Caddy, Cloudflare Tunnel, Tailscale Funnel). Never take
+            # the leftmost hop, and do not prefer X-Real-IP because Caddy/Tailscale leave
+            # inbound X-Real-IP intact unless explicitly overwritten.
+            for part in reversed(forwarded.split(",")):
+                candidate = part.strip()
+                if candidate:
+                    return candidate
         real_ip = request.headers.get("x-real-ip")
         if real_ip and real_ip.strip():
             return real_ip.strip()
-        forwarded = request.headers.get("x-forwarded-for")
-        if forwarded:
-            # Take the rightmost hop appended by our trusted reverse proxy (never leftmost,
-            # which an attacker can forge to bypass per-IP rate limits).
-            last = forwarded.rsplit(",", 1)[-1].strip()
-            if last:
-                return last
     return request.client.host if request.client else "unknown"
 
 

@@ -145,11 +145,17 @@ class Settings(BaseSettings):
                 raise ValueError(
                     "JWT_SECRET must be a high-entropy string (>= 32 chars) in production."
                 )
+            if "replace-with" in self.invite_code.lower():
+                raise ValueError(
+                    "INVITE_CODE must not use a template placeholder ('replace-with...') in production."
+                )
             if self.auth_allow_email:
                 if provider == "console":
                     raise ValueError(
                         "MAIL_PROVIDER=console is not allowed in production when AUTH_ALLOW_EMAIL=true. "
-                        "Configure MAIL_PROVIDER=smtp (e.g. Aliyun DirectMail) or resend."
+                        "Configure MAIL_PROVIDER=smtp (e.g. Aliyun DirectMail) or resend. "
+                        "For personal self-hosting without email, set AUTH_ALLOW_EMAIL=false and "
+                        "AUTH_ALLOW_ANONYMOUS=true (see .env.selfhost.example or scripts/init-selfhost.sh)."
                     )
                 if not self.mail_from or self.mail_from.lower().endswith("@example.com"):
                     raise ValueError(

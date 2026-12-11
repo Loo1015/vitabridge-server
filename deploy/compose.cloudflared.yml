@@ -1,0 +1,23 @@
+# Cloudflare Tunnel overlay for deploy/compose.selfhost.yml.
+# Usage:
+#   docker compose --env-file .env -f deploy/compose.selfhost.yml -f deploy/compose.cloudflared.yml up -d
+# Ensure CLOUDFLARE_TUNNEL_TOKEN is set in .env and point the tunnel hostname to http://vitabridge-server:8000.
+# IMPORTANT: Enable "Always Use HTTPS" in Cloudflare SSL/TLS -> Edge Certificates.
+
+services:
+  cloudflared:
+    image: ${CLOUDFLARED_IMAGE:-cloudflare/cloudflared:2026.12.0}
+    container_name: vitabridge-cloudflared
+    restart: unless-stopped
+    environment:
+      # Pass token via env var (never via CLI args) so it does not leak in `ps aux` or `docker inspect` cmdline.
+      TUNNEL_TOKEN: "${CLOUDFLARE_TUNNEL_TOKEN:?Set CLOUDFLARE_TUNNEL_TOKEN in .env and pass --env-file .env}"
+    command: tunnel --no-autoupdate run
+    depends_on:
+      - vitabridge-server
+    security_opt:
+      - no-new-privileges:true
+    read_only: true
+    mem_limit: 128m
+    networks:
+      - vitabridge

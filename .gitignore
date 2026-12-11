@@ -2,12 +2,14 @@
 .venv/
 __pycache__/
 *.py[cod]
+*.egg-info/
 .pytest_cache/
 .ruff_cache/
 
 # Local secrets & runtime data (NEVER commit!)
 .env
-!.env.example
+.env.*
+!.env*.example
 data/
 *.db
 *.db-shm

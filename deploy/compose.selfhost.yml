@@ -1,0 +1,45 @@
+# Prebuilt GHCR self-hosting stack for vitabridge-server.
+# Generate `.env` first via `./scripts/init-selfhost.sh` (or copy `.env.selfhost.example` to `.env`).
+# Run from the repository root:
+#   docker compose --env-file .env -f deploy/compose.selfhost.yml up -d
+# Or combine with an edge overlay (Cloudflare Tunnel or Caddy):
+#   docker compose --env-file .env -f deploy/compose.selfhost.yml -f deploy/compose.cloudflared.yml up -d
+#   docker compose --env-file .env -f deploy/compose.selfhost.yml -f deploy/compose.caddy.yml up -d
+# If you download `deploy/` into a standalone directory with `.env` alongside it, set `VITABRIDGE_ENV_FILE=.env`.
+
+name: vitabridge
+
+services:
+  vitabridge-server:
+    image: ${VITABRIDGE_IMAGE:-ghcr.io/loo1015/vitabridge-server:latest}
+    container_name: vitabridge-server
+    restart: unless-stopped
+    env_file:
+      - ${VITABRIDGE_ENV_FILE:-../.env}
+    environment:
+      APP_ENV: production
+      DATABASE_URL: sqlite+aiosqlite:////app/data/vitabridge.db
+    volumes:
+      # Hot cache ONLY — phone local DB is the sole source of truth.
+      # Do NOT upload unencrypted volume snapshots to untrusted cloud storage.
+      - vitabridge_data:/app/data
+    ports:
+      # CRITICAL: Bind localhost ONLY! NEVER change this to 0.0.0.0:8000:8000.
+      # Uvicorn trusts X-Forwarded-* headers from the proxy; exposing 8000 directly
+      # lets attackers spoof X-Forwarded-Proto: https and client IPs.
+      - "127.0.0.1:8000:8000"
+    security_opt:
+      - no-new-privileges:true
+    read_only: true
+    tmpfs:
+      - /tmp
+    mem_limit: 512m
+    cpus: "1.0"
+    networks:
+      - vitabridge
+
+volumes:
+  vitabridge_data:
+
+networks:
+  vitabridge:

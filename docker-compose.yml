@@ -1,3 +1,6 @@
+# Source-build compose file for existing VPS setups using local ./data bind mount.
+# For 5-minute prebuilt GHCR self-hosting (Tunnel / Caddy / Tailscale / Nginx),
+# run `./scripts/init-selfhost.sh` and use `deploy/compose.selfhost.yml`.
 services:
   vitabridge-server:
     build:

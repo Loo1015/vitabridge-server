@@ -1,0 +1,60 @@
+{$VITABRIDGE_DOMAIN} {
+	# Privacy-hardened access logs: strip all query strings (e.g. optional ?token=),
+	# drop sensitive headers, and mask IPs (IPv4 /24, IPv6 /48).
+	log {
+		output stdout
+		format filter {
+			wrap json
+			fields {
+				request>uri regexp `\?.*$` ""
+				request>headers>Authorization delete
+				request>headers>Cookie delete
+				request>headers>Referer delete
+				request>headers>X-Forwarded-For delete
+				request>headers>X-Real-Ip delete
+				resp_headers>Set-Cookie delete
+				request>remote_ip ip_mask 24 48
+				request>client_ip ip_mask 24 48
+			}
+		}
+	}
+
+	# Use `defer` so headers are applied after reverse_proxy without duplicating FastAPI headers.
+	# Leave Access-Control-* and Vary untouched for FastAPI CORSMiddleware.
+	header {
+		defer
+		-Server
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "no-referrer"
+		X-Robots-Tag "noindex, nofollow"
+	}
+
+	handle /v1/diagnostics/reports* {
+		request_body {
+			max_size 32KB
+		}
+		reverse_proxy vitabridge-server:8000 {
+			header_up -Authorization
+			header_up X-Real-IP {remote_host}
+		}
+	}
+
+	handle /admin* {
+		request_body {
+			max_size 16KB
+		}
+		reverse_proxy vitabridge-server:8000 {
+			header_up X-Real-IP {remote_host}
+		}
+	}
+
+	handle {
+		request_body {
+			max_size 2MB
+		}
+		reverse_proxy vitabridge-server:8000 {
+			header_up X-Real-IP {remote_host}
+		}
+	}
+}
