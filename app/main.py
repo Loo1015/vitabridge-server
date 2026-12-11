@@ -23,6 +23,7 @@ from app.diagnostics import DiagnosticReportRequest
 from app.diagnostics import router as diagnostics_router
 from app.ingest.router import router as ingest_router
 from app.ingest.schemas import IngestRequest
+from app.mcp_server.demo_data import DemoRuntime
 from app.mcp_server.rest_router import router as health_router
 from app.mcp_server.server import build_mcp_asgi_app, build_mcp_server
 from app.state import AppRuntime
@@ -90,6 +91,20 @@ def create_app(settings: Settings | None = None, *, mailer: Mailer | None = None
         )
         if cfg.dashboard_rate_limit_per_minute > 0
         else None,
+        demo=DemoRuntime(),
+        demo_ip_limiter=SlidingWindowRateLimiter(
+            cfg.demo_rate_limit_per_minute,
+            window_seconds=60.0,
+            max_keys=10_000,
+        )
+        if cfg.demo_rate_limit_per_minute > 0
+        else None,
+        demo_global_limiter=SlidingWindowRateLimiter(
+            cfg.demo_global_rate_limit_per_minute,
+            window_seconds=60.0,
+        )
+        if cfg.demo_global_rate_limit_per_minute > 0
+        else None,
     )
 
     mcp_server = build_mcp_server(runtime)
@@ -113,6 +128,8 @@ def create_app(settings: Settings | None = None, *, mailer: Mailer | None = None
                     await purge_task
                 except asyncio.CancelledError:
                     pass
+                if runtime.demo is not None:
+                    await runtime.demo.close()
                 await db.close()
 
     app = FastAPI(

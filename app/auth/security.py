@@ -15,6 +15,8 @@ from argon2.exceptions import VerifyMismatchError
 
 SCOPE_SYNC = "sync"
 MCP_TOKEN_PREFIX = "vb_mcp_"
+DEMO_MCP_TOKEN_PREFIX = "vb_mcp_demo_"
+DEMO_ACCOUNT_ID = "vb_demo_public"
 REFRESH_TOKEN_PREFIX = "vbref_"
 RECOVERY_CODE_PREFIX = "vbr_"
 ACCOUNT_ID_PREFIX = "vb_"
@@ -135,7 +137,10 @@ def generate_refresh_token() -> str:
 
 
 def generate_mcp_token() -> tuple[str, str]:
-    raw = f"{MCP_TOKEN_PREFIX}{secrets.token_urlsafe(32)}"
+    while True:
+        raw = f"{MCP_TOKEN_PREFIX}{secrets.token_urlsafe(32)}"
+        if not raw.startswith(DEMO_MCP_TOKEN_PREFIX):
+            break
     prefix = raw[:13]  # e.g. vb_mcp_a1B2c3
     return raw, prefix
 
@@ -196,6 +201,7 @@ class ReadPrincipal:
     token_id: int
     token_prefix: str
     can_write_dashboard: bool = False
+    is_demo: bool = False
 
 
 @dataclass(frozen=True)
@@ -204,6 +210,7 @@ class DashboardPrincipal:
     auth_kind: str  # "sync_jwt" | "mcp_token"
     can_edit: bool
     token_prefix: str | None = None
+    is_demo: bool = False
 
 
 def decode_sync_access_token(token: str, jwt_secret: str) -> SyncPrincipal | None:

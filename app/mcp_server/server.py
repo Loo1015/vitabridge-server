@@ -2,9 +2,11 @@ from __future__ import annotations
 
 import contextvars
 import json
+from collections.abc import Awaitable, Callable
 from typing import Any
 from urllib.parse import parse_qs
 
+from fastapi import HTTPException
 from mcp.server.mcpserver import MCPServer
 from mcp.server.transport_security import TransportSecuritySettings
 from mcp.types import ToolAnnotations
@@ -13,7 +15,13 @@ from starlette.types import ASGIApp, Receive, Scope, Send
 
 from app.auth.security import MCP_TOKEN_PREFIX, ReadPrincipal, extract_bearer_token
 from app.mcp_server import queries
-from app.state import AppRuntime, resolve_read_token
+from app.mcp_server.demo_data import attach_demo_meta
+from app.state import (
+    AppRuntime,
+    client_ip_from_scope,
+    open_query_context,
+    resolve_mcp_read_principal,
+)
 
 _current_principal: contextvars.ContextVar[ReadPrincipal | None] = contextvars.ContextVar(
     "vitabridge_mcp_principal", default=None
@@ -29,6 +37,24 @@ def _require_context_principal() -> ReadPrincipal:
 
 def _to_json_text(data: dict[str, Any]) -> str:
     return json.dumps(data, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
+
+
+async def _run_mcp_query(
+    runtime: AppRuntime,
+    query_fn: Callable[..., Awaitable[dict[str, Any]]],
+    **kwargs: Any,
+) -> str:
+    principal = _require_context_principal()
+    async with open_query_context(runtime, principal) as (session, cipher):
+        result = await query_fn(
+            session=session,
+            settings=runtime.settings,
+            cipher=cipher,
+            account_id=principal.account_id,
+            **kwargs,
+        )
+    attach_demo_meta(result, principal.is_demo)
+    return _to_json_text(result)
 
 
 def build_mcp_server(runtime: AppRuntime) -> MCPServer:
@@ -65,19 +91,14 @@ def build_mcp_server(runtime: AppRuntime) -> MCPServer:
         end_date: str | None = None,
         granularity: queries.Granularity = "auto",
     ) -> str:
-        principal = _require_context_principal()
-        async with runtime.db.session_factory() as session:
-            result = await queries.get_health_overview(
-                session=session,
-                settings=runtime.settings,
-                cipher=runtime.cipher,
-                account_id=principal.account_id,
-                days=days,
-                start_date=start_date,
-                end_date=end_date,
-                granularity=granularity,
-            )
-        return _to_json_text(result)
+        return await _run_mcp_query(
+            runtime,
+            queries.get_health_overview,
+            days=days,
+            start_date=start_date,
+            end_date=end_date,
+            granularity=granularity,
+        )
 
     @mcp.tool(
         name="get_sleep_analysis",
@@ -101,21 +122,16 @@ def build_mcp_server(runtime: AppRuntime) -> MCPServer:
         include_stages: bool = False,
         granularity: queries.Granularity = "auto",
     ) -> str:
-        principal = _require_context_principal()
-        async with runtime.db.session_factory() as session:
-            result = await queries.get_sleep_analysis(
-                session=session,
-                settings=runtime.settings,
-                cipher=runtime.cipher,
-                account_id=principal.account_id,
-                days=days,
-                start_date=start_date,
-                end_date=end_date,
-                include_naps=include_naps,
-                include_stages=include_stages,
-                granularity=granularity,
-            )
-        return _to_json_text(result)
+        return await _run_mcp_query(
+            runtime,
+            queries.get_sleep_analysis,
+            days=days,
+            start_date=start_date,
+            end_date=end_date,
+            include_naps=include_naps,
+            include_stages=include_stages,
+            granularity=granularity,
+        )
 
     @mcp.tool(
         name="get_body_composition",
@@ -137,19 +153,14 @@ def build_mcp_server(runtime: AppRuntime) -> MCPServer:
         end_date: str | None = None,
         granularity: queries.Granularity = "auto",
     ) -> str:
-        principal = _require_context_principal()
-        async with runtime.db.session_factory() as session:
-            result = await queries.get_body_composition(
-                session=session,
-                settings=runtime.settings,
-                cipher=runtime.cipher,
-                account_id=principal.account_id,
-                days=days,
-                start_date=start_date,
-                end_date=end_date,
-                granularity=granularity,
-            )
-        return _to_json_text(result)
+        return await _run_mcp_query(
+            runtime,
+            queries.get_body_composition,
+            days=days,
+            start_date=start_date,
+            end_date=end_date,
+            granularity=granularity,
+        )
 
     @mcp.tool(
         name="get_workouts",
@@ -174,21 +185,16 @@ def build_mcp_server(runtime: AppRuntime) -> MCPServer:
         limit: int = 50,
         granularity: queries.Granularity = "auto",
     ) -> str:
-        principal = _require_context_principal()
-        async with runtime.db.session_factory() as session:
-            result = await queries.get_workouts(
-                session=session,
-                settings=runtime.settings,
-                cipher=runtime.cipher,
-                account_id=principal.account_id,
-                days=days,
-                start_date=start_date,
-                end_date=end_date,
-                category=category,
-                limit=limit,
-                granularity=granularity,
-            )
-        return _to_json_text(result)
+        return await _run_mcp_query(
+            runtime,
+            queries.get_workouts,
+            days=days,
+            start_date=start_date,
+            end_date=end_date,
+            category=category,
+            limit=limit,
+            granularity=granularity,
+        )
 
     @mcp.tool(
         name="get_vitals",
@@ -211,20 +217,15 @@ def build_mcp_server(runtime: AppRuntime) -> MCPServer:
         end_date: str | None = None,
         granularity: queries.Granularity = "auto",
     ) -> str:
-        principal = _require_context_principal()
-        async with runtime.db.session_factory() as session:
-            result = await queries.get_vitals(
-                session=session,
-                settings=runtime.settings,
-                cipher=runtime.cipher,
-                account_id=principal.account_id,
-                metric=metric,
-                days=days,
-                start_date=start_date,
-                end_date=end_date,
-                granularity=granularity,
-            )
-        return _to_json_text(result)
+        return await _run_mcp_query(
+            runtime,
+            queries.get_vitals,
+            metric=metric,
+            days=days,
+            start_date=start_date,
+            end_date=end_date,
+            granularity=granularity,
+        )
 
     @mcp.tool(
         name="get_recent_events",
@@ -246,20 +247,15 @@ def build_mcp_server(runtime: AppRuntime) -> MCPServer:
         types: str | None = None,
         limit: int = 20,
     ) -> str:
-        principal = _require_context_principal()
         type_list = [t.strip() for t in types.split(",") if t.strip()] if types else None
-        async with runtime.db.session_factory() as session:
-            result = await queries.get_recent_events(
-                session=session,
-                settings=runtime.settings,
-                cipher=runtime.cipher,
-                account_id=principal.account_id,
-                cursor=cursor,
-                since=since,
-                event_types=type_list,
-                limit=limit,
-            )
-        return _to_json_text(result)
+        return await _run_mcp_query(
+            runtime,
+            queries.get_recent_events,
+            cursor=cursor,
+            since=since,
+            event_types=type_list,
+            limit=limit,
+        )
 
     @mcp.tool(
         name="get_devices_status",
@@ -275,15 +271,7 @@ def build_mcp_server(runtime: AppRuntime) -> MCPServer:
         ),
     )
     async def get_devices_status() -> str:
-        principal = _require_context_principal()
-        async with runtime.db.session_factory() as session:
-            result = await queries.get_devices_status(
-                session=session,
-                settings=runtime.settings,
-                cipher=runtime.cipher,
-                account_id=principal.account_id,
-            )
-        return _to_json_text(result)
+        return await _run_mcp_query(runtime, queries.get_devices_status)
 
     @mcp.tool(
         name="get_intraday_series",
@@ -305,18 +293,13 @@ def build_mcp_server(runtime: AppRuntime) -> MCPServer:
         metric: queries.IntradayMetric = "hr",
         resolution: queries.IntradayResolution = "15m",
     ) -> str:
-        principal = _require_context_principal()
-        async with runtime.db.session_factory() as session:
-            result = await queries.get_intraday_series(
-                session=session,
-                settings=runtime.settings,
-                cipher=runtime.cipher,
-                account_id=principal.account_id,
-                date_str=date,
-                metric=metric,
-                resolution=resolution,
-            )
-        return _to_json_text(result)
+        return await _run_mcp_query(
+            runtime,
+            queries.get_intraday_series,
+            date_str=date,
+            metric=metric,
+            resolution=resolution,
+        )
 
     @mcp.tool(
         name="get_workout_series",
@@ -337,17 +320,12 @@ def build_mcp_server(runtime: AppRuntime) -> MCPServer:
         record_key: str,
         max_points: int = 360,
     ) -> str:
-        principal = _require_context_principal()
-        async with runtime.db.session_factory() as session:
-            result = await queries.get_workout_series(
-                session=session,
-                settings=runtime.settings,
-                cipher=runtime.cipher,
-                account_id=principal.account_id,
-                record_key=record_key,
-                max_points=max_points,
-            )
-        return _to_json_text(result)
+        return await _run_mcp_query(
+            runtime,
+            queries.get_workout_series,
+            record_key=record_key,
+            max_points=max_points,
+        )
 
     return mcp
 
@@ -391,14 +369,15 @@ class McpBearerAuthMiddleware:
             await resp(scope, receive, send)
             return
 
-        async with self._runtime.db.session_factory() as session:
-            principal = await resolve_read_token(raw_token, session)
-
-        if principal is None:
-            resp = JSONResponse(
-                {"code": "invalid_mcp_token", "detail": "Read-only token is invalid or revoked."},
-                status_code=401,
+        try:
+            principal = await resolve_mcp_read_principal(
+                raw_token,
+                client_ip_from_scope(scope, self._runtime.settings),
+                self._runtime,
             )
+        except HTTPException as exc:
+            content = exc.detail if isinstance(exc.detail, dict) else {"code": "http_error", "detail": str(exc.detail)}
+            resp = JSONResponse(content, status_code=exc.status_code, headers=exc.headers)
             await resp(scope, receive, send)
             return
 

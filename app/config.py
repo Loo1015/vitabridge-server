@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from functools import lru_cache
 
 from pydantic import Field, SecretStr, field_validator
@@ -89,6 +90,10 @@ class Settings(BaseSettings):
 
     allow_query_token: bool = False
     mcp_allowed_hosts: str = ""
+    # Optional public read-only MCP/Dashboard demo key (empty disables).
+    demo_mcp_token: str = ""
+    demo_rate_limit_per_minute: int = Field(default=30, ge=0, le=600)
+    demo_global_rate_limit_per_minute: int = Field(default=300, ge=0, le=10_000)
     # Comma-separated browser origins allowed for CORS (production defaults to official site only).
     cors_allow_origins: str = "https://vitabridge.org"
     cors_allow_origin_regex: str = ""
@@ -120,6 +125,7 @@ class Settings(BaseSettings):
         "resend_api_key",
         "cors_allow_origins",
         "cors_allow_origin_regex",
+        "demo_mcp_token",
     )
     @classmethod
     def strip_secrets(cls, v: str) -> str:
@@ -136,6 +142,15 @@ class Settings(BaseSettings):
             raise ValueError("MAIL_PROVIDER must be one of: console, smtp, resend.")
         if self.smtp_use_ssl and self.smtp_use_starttls:
             raise ValueError("SMTP_USE_SSL and SMTP_USE_STARTTLS cannot both be true.")
+        if self.demo_mcp_token:
+            if not re.fullmatch(r"vb_mcp_demo_[A-Za-z0-9_-]{8,116}", self.demo_mcp_token):
+                raise ValueError(
+                    "DEMO_MCP_TOKEN must be empty or match vb_mcp_demo_<8..116 URL-safe ASCII chars>."
+                )
+            if self.app_env.lower() == "production" and "replace-with" in self.demo_mcp_token.lower():
+                raise ValueError(
+                    "DEMO_MCP_TOKEN must not use a template placeholder ('replace-with...') in production."
+                )
         if self.app_env.lower() == "production":
             if (
                 len(self.jwt_secret) < 32

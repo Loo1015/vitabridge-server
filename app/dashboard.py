@@ -10,11 +10,13 @@ from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.security import DashboardPrincipal, mask_email, now_ms
-from app.crypto import dashboard_aad, email_aad
+from app.crypto import PayloadCipher, dashboard_aad, email_aad
 from app.db.models import Account, DashboardState, HealthRecord, McpToken
 from app.mcp_server import queries
+from app.mcp_server.demo_data import attach_demo_meta
 from app.state import (
     AppRuntime,
+    get_dashboard_read_context,
     get_db_session,
     get_runtime,
     require_dashboard_read_principal,
@@ -204,6 +206,7 @@ class DashboardStateResponse(BaseModel):
     banner: DashboardBanner | None = None
     pins: list[DashboardPinItem] = Field(default_factory=list)
     updated_at: str | None = None
+    is_demo: bool = False
 
 
 class DashboardAccountSummary(BaseModel):
@@ -223,6 +226,7 @@ class DashboardAccountSummary(BaseModel):
     available_from: str | None = None
     available_to: str | None = None
     active_token_count: int = 0
+    is_demo: bool = False
 
 
 class DashboardSnapshotResponse(BaseModel):
@@ -342,14 +346,14 @@ def _normalize_stored_state(raw: dict[str, Any], ts_ms: int) -> dict[str, Any]:
 
 async def _load_state(
     session: AsyncSession,
-    runtime: AppRuntime,
+    cipher: PayloadCipher,
     account_id: str,
     ts_ms: int,
 ) -> tuple[dict[str, Any], int | None]:
     row = await session.get(DashboardState, account_id)
     if row is None:
         return _default_state_dict(), None
-    decoded = runtime.cipher.decode(row.payload_json, dashboard_aad(account_id))
+    decoded = cipher.decode(row.payload_json, dashboard_aad(account_id))
     return _normalize_stored_state(decoded, ts_ms), row.updated_at
 
 
@@ -394,6 +398,7 @@ def _to_state_response(
         else None,
         pins=[DashboardPinItem.model_validate(p) for p in state_dict.get("pins", [])],
         updated_at=_iso_utc(updated_ms),
+        is_demo=principal.is_demo,
     )
 
 
@@ -410,11 +415,11 @@ def _decode_masked_email(runtime: AppRuntime, account: Account | None) -> str | 
 @router.get("/state", response_model=DashboardStateResponse)
 async def get_dashboard_state(
     principal: DashboardPrincipal = Depends(require_dashboard_read_principal),
-    runtime: AppRuntime = Depends(get_runtime),
-    session: AsyncSession = Depends(get_db_session),
+    ctx: tuple[AsyncSession, PayloadCipher] = Depends(get_dashboard_read_context),
 ) -> DashboardStateResponse:
+    session, cipher = ctx
     ts = now_ms()
-    state_dict, updated_ms = await _load_state(session, runtime, principal.account_id, ts)
+    state_dict, updated_ms = await _load_state(session, cipher, principal.account_id, ts)
     return _to_state_response(principal, state_dict, updated_ms)
 
 
@@ -425,7 +430,7 @@ async def _apply_state_patch(
     session: AsyncSession,
 ) -> DashboardStateResponse:
     ts = now_ms()
-    state_dict, _ = await _load_state(session, runtime, principal.account_id, ts)
+    state_dict, _ = await _load_state(session, runtime.cipher, principal.account_id, ts)
     if body.title is not None:
         cleaned_title = body.title.strip()[:80]
         state_dict["title"] = cleaned_title or "VitaBridge Health Console"
@@ -507,7 +512,7 @@ async def upsert_dashboard_pin(
 ) -> DashboardStateResponse:
     """Pushes or updates an AI/API insight card pinned to the top of the user's Dashboard."""
     ts = now_ms()
-    state_dict, _ = await _load_state(session, runtime, principal.account_id, ts)
+    state_dict, _ = await _load_state(session, runtime.cipher, principal.account_id, ts)
     pin_id = body.id or f"pin_{secrets.token_hex(6)}"
     now_dt = datetime.fromtimestamp(ts / 1000.0, tz=UTC)
     expires_iso = (
@@ -549,7 +554,7 @@ async def delete_dashboard_pin(
     session: AsyncSession = Depends(get_db_session),
 ) -> DashboardStateResponse:
     ts = now_ms()
-    state_dict, _ = await _load_state(session, runtime, principal.account_id, ts)
+    state_dict, _ = await _load_state(session, runtime.cipher, principal.account_id, ts)
     before = len(state_dict.get("pins", []))
     state_dict["pins"] = [
         p for p in state_dict.get("pins", []) if isinstance(p, dict) and p.get("id") != pin_id
@@ -571,7 +576,7 @@ async def clear_dashboard_pins(
     session: AsyncSession = Depends(get_db_session),
 ) -> DashboardStateResponse:
     ts = now_ms()
-    state_dict, _ = await _load_state(session, runtime, principal.account_id, ts)
+    state_dict, _ = await _load_state(session, runtime.cipher, principal.account_id, ts)
     state_dict["pins"] = []
     normalized = _normalize_stored_state(state_dict, ts)
     row = await _save_state(session, runtime, principal.account_id, normalized, ts)
@@ -589,9 +594,10 @@ async def get_dashboard_snapshot(
     include_sleep_stages: bool = Query(default=True),
     principal: DashboardPrincipal = Depends(require_dashboard_read_principal),
     runtime: AppRuntime = Depends(get_runtime),
-    session: AsyncSession = Depends(get_db_session),
+    ctx: tuple[AsyncSession, PayloadCipher] = Depends(get_dashboard_read_context),
 ) -> DashboardSnapshotResponse:
     """Single-roundtrip aggregated snapshot for the Web Dashboard (supports account JWT or vb_mcp_xxx)."""
+    session, cipher = ctx
     ts = now_ms()
     account = await session.get(Account, principal.account_id)
     if account is None:
@@ -600,7 +606,7 @@ async def get_dashboard_snapshot(
             detail={"code": "account_not_found", "detail": "Account no longer exists."},
         )
 
-    state_dict, updated_ms = await _load_state(session, runtime, principal.account_id, ts)
+    state_dict, updated_ms = await _load_state(session, cipher, principal.account_id, ts)
     effective_days = days if days is not None else int(state_dict["default_days"])
     eff_intr_metric: queries.IntradayMetric = (
         intraday_metric if intraday_metric is not None else state_dict["intraday_metric"]
@@ -629,17 +635,20 @@ async def get_dashboard_snapshot(
     avail_from: str | None = bounds[2]
     avail_to: str | None = bounds[3]
 
-    active_tokens = int(
-        (
-            await session.scalar(
-                select(func.count(McpToken.id)).where(
-                    McpToken.account_id == principal.account_id,
-                    McpToken.revoked_at.is_(None),
+    if principal.is_demo:
+        active_tokens = 1
+    else:
+        active_tokens = int(
+            (
+                await session.scalar(
+                    select(func.count(McpToken.id)).where(
+                        McpToken.account_id == principal.account_id,
+                        McpToken.revoked_at.is_(None),
+                    )
                 )
             )
+            or 0
         )
-        or 0
-    )
 
     resolved_intr_date = intraday_date or end_date or avail_to
 
@@ -647,7 +656,7 @@ async def get_dashboard_snapshot(
         overview = await queries.get_health_overview(
             session=session,
             settings=runtime.settings,
-            cipher=runtime.cipher,
+            cipher=cipher,
             account_id=principal.account_id,
             days=effective_days,
             start_date=start_date,
@@ -657,7 +666,7 @@ async def get_dashboard_snapshot(
         sleep = await queries.get_sleep_analysis(
             session=session,
             settings=runtime.settings,
-            cipher=runtime.cipher,
+            cipher=cipher,
             account_id=principal.account_id,
             days=effective_days,
             start_date=start_date,
@@ -669,7 +678,7 @@ async def get_dashboard_snapshot(
         body_comp = await queries.get_body_composition(
             session=session,
             settings=runtime.settings,
-            cipher=runtime.cipher,
+            cipher=cipher,
             account_id=principal.account_id,
             days=max(effective_days, 30) if not start_date else effective_days,
             start_date=start_date,
@@ -679,7 +688,7 @@ async def get_dashboard_snapshot(
         workouts = await queries.get_workouts(
             session=session,
             settings=runtime.settings,
-            cipher=runtime.cipher,
+            cipher=cipher,
             account_id=principal.account_id,
             days=effective_days,
             start_date=start_date,
@@ -690,7 +699,7 @@ async def get_dashboard_snapshot(
         intraday = await queries.get_intraday_series(
             session=session,
             settings=runtime.settings,
-            cipher=runtime.cipher,
+            cipher=cipher,
             account_id=principal.account_id,
             date_str=resolved_intr_date,
             metric=eff_intr_metric,
@@ -700,14 +709,14 @@ async def get_dashboard_snapshot(
         devices = await queries.get_devices_status(
             session=session,
             settings=runtime.settings,
-            cipher=runtime.cipher,
+            cipher=cipher,
             account_id=principal.account_id,
             clock_ms=ts,
         )
         events = await queries.get_recent_events(
             session=session,
             settings=runtime.settings,
-            cipher=runtime.cipher,
+            cipher=cipher,
             account_id=principal.account_id,
             limit=20,
             clock_ms=ts,
@@ -718,14 +727,17 @@ async def get_dashboard_snapshot(
             detail={"code": "invalid_query", "detail": str(exc)},
         ) from exc
 
+    for section in (overview, sleep, body_comp, workouts, intraday, devices, events):
+        attach_demo_meta(section, principal.is_demo)
+
     account_summary = DashboardAccountSummary(
         account_id=principal.account_id,
-        email_masked=_decode_masked_email(runtime, account),
-        auth_mode="email" if account.email_hash else "anonymous",
+        email_masked=None if principal.is_demo else _decode_masked_email(runtime, account),
+        auth_mode="demo" if principal.is_demo else ("email" if account.email_hash else "anonymous"),
         auth_kind=principal.auth_kind,
         can_edit=principal.can_edit,
         timezone=account.timezone,
-        encryption_enabled=runtime.cipher.enabled,
+        encryption_enabled=cipher.enabled,
         retention_days=runtime.settings.retention_days,
         backfill_retention_days=runtime.settings.backfill_retention_days,
         active_record_count=active_records,
@@ -735,6 +747,7 @@ async def get_dashboard_snapshot(
         available_from=avail_from,
         available_to=avail_to,
         active_token_count=active_tokens,
+        is_demo=principal.is_demo,
     )
     return DashboardSnapshotResponse(
         account=account_summary,
@@ -756,19 +769,21 @@ async def get_dashboard_intraday(
     resolution: queries.IntradayResolution = Query(default="15m"),
     principal: DashboardPrincipal = Depends(require_dashboard_read_principal),
     runtime: AppRuntime = Depends(get_runtime),
-    session: AsyncSession = Depends(get_db_session),
+    ctx: tuple[AsyncSession, PayloadCipher] = Depends(get_dashboard_read_context),
 ) -> dict[str, Any]:
     """Lightweight single-day intraday curve endpoint for account JWT or vb_mcp_xxx dashboard sessions."""
+    session, cipher = ctx
     try:
-        return await queries.get_intraday_series(
+        result = await queries.get_intraday_series(
             session=session,
             settings=runtime.settings,
-            cipher=runtime.cipher,
+            cipher=cipher,
             account_id=principal.account_id,
             date_str=date,
             metric=metric,
             resolution=resolution,
         )
+        return attach_demo_meta(result, principal.is_demo)
     except ValueError as exc:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -782,18 +797,20 @@ async def get_dashboard_workout_series(
     max_points: int = Query(default=360, ge=10, le=3600),
     principal: DashboardPrincipal = Depends(require_dashboard_read_principal),
     runtime: AppRuntime = Depends(get_runtime),
-    session: AsyncSession = Depends(get_db_session),
+    ctx: tuple[AsyncSession, PayloadCipher] = Depends(get_dashboard_read_context),
 ) -> dict[str, Any]:
     """Lightweight per-workout high-frequency curve endpoint for account JWT or vb_mcp_xxx dashboard sessions."""
+    session, cipher = ctx
     try:
-        return await queries.get_workout_series(
+        result = await queries.get_workout_series(
             session=session,
             settings=runtime.settings,
-            cipher=runtime.cipher,
+            cipher=cipher,
             account_id=principal.account_id,
             record_key=record_key,
             max_points=max_points,
         )
+        return attach_demo_meta(result, principal.is_demo)
     except ValueError as exc:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,

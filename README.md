@@ -186,6 +186,7 @@ For multi-user email OTP setups, building directly from source (`docker-compose.
 | Quotas | `MAX_RECORDS_PER_ACCOUNT` / `MAX_MCP_TOKENS_PER_ACCOUNT` | `50000` / `10` | Unexpired record limit & active read-only key limit per account |
 | MCP | `ALLOW_QUERY_TOKEN` | `false` | Enable `?token=` only for MCP clients that cannot send headers (keep query strings out of proxy logs) |
 | MCP | `MCP_ALLOWED_HOSTS` | empty | Comma-separated Host allowlist; enables MCP SDK DNS rebinding protection when set |
+| Demo | `DEMO_MCP_TOKEN` / `DEMO_RATE_LIMIT_PER_MINUTE` / `DEMO_GLOBAL_RATE_LIMIT_PER_MINUTE` | empty / `30` / `300` | Optional public read-only `vb_mcp_demo_*` key serving an isolated daily-refreshed in-memory synthetic dataset (disabled when blank) |
 
 </details>
 
@@ -235,6 +236,10 @@ curl -sS -H "Authorization: Bearer vb_mcp_your_read_only_key" \
 ```
 
 > Responses include a `meta` object with `available_from`, `truncated`, `cursor_expired`, and `hint`. Check these fields before assuming data is missing for a date range.
+
+### 4. Try with a Public Read-Only Demo Key (Optional)
+
+When a public node enables `DEMO_MCP_TOKEN` (disabled by default for self-hosters), `GET /v1/health/guide` (and `?format=json`) publishes a ready-to-copy `vb_mcp_demo_*` token and MCP client snippet. Demo requests run against an isolated, daily-refreshed in-memory synthetic SQLite snapshot (`PRAGMA query_only=ON`) with zero access to real accounts and strict per-IP / global rate limits (`429 demo_rate_limited`), and all dashboard/ingest/account write routes return `403`.
 
 ---
 

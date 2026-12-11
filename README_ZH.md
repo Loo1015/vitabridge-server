@@ -184,6 +184,7 @@ curl -sS http://127.0.0.1:8000/healthz
 | 配额 | `MAX_RECORDS_PER_ACCOUNT` / `MAX_MCP_TOKENS_PER_ACCOUNT` | `50000` / `10` | 单账号未过期记录上限 & 同时生效的只读密钥上限 |
 | MCP | `ALLOW_QUERY_TOKEN` | `false` | 仅在客户端无法发送自定义 Header 时开启 `?token=`（需确保反代不记录 query string） |
 | MCP | `MCP_ALLOWED_HOSTS` | 空 | 逗号分隔的 Host 白名单；非空时启用 MCP SDK DNS rebinding 防护 |
+| Demo | `DEMO_MCP_TOKEN` / `DEMO_RATE_LIMIT_PER_MINUTE` / `DEMO_GLOBAL_RATE_LIMIT_PER_MINUTE` | 空 / `30` / `300` | 可选公开只读体验密钥（`vb_mcp_demo_*`），基于每日按 UTC 刷新的独立只读内存库提供脱敏合成样本（留空默认关闭） |
 
 </details>
 
@@ -233,6 +234,10 @@ curl -sS -H "Authorization: Bearer vb_mcp_your_read_only_key" \
 ```
 
 > 响应中的 `meta` 字段包含 `available_from`、`truncated`、`cursor_expired` 与 `hint`；编写查询脚本或 Prompt 时建议先读取这些提示，再判断某个日期是否真的无数据。
+
+### 4. 免注册体验公开只读 Demo Key（可选）
+
+若公开节点配置了 `DEMO_MCP_TOKEN`（自托管默认留空关闭），访问 `GET /v1/health/guide`（或 `?format=json`）即可获取可直接复制的 `vb_mcp_demo_*` 体验密钥与 MCP 配置片段。Demo 请求完全路由至每日按 UTC 刷新的独立只读内存快照（`PRAGMA query_only=ON`），与真实用户数据库零接触，受单 IP 与全局限流保护（`429 demo_rate_limited`），且所有看板修改、数据写入与账号接口均返回 `403`。
 
 ---
 

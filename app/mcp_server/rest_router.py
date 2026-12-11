@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
@@ -7,8 +8,10 @@ from fastapi.responses import JSONResponse, PlainTextResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.security import ReadPrincipal
+from app.crypto import PayloadCipher
 from app.mcp_server import queries
-from app.state import AppRuntime, get_db_session, get_runtime, require_read_principal
+from app.mcp_server.demo_data import DEMO_PROJECT_LINKS, attach_demo_meta
+from app.state import AppRuntime, get_read_query_context, get_runtime, require_read_principal
 
 router = APIRouter(prefix="/v1/health", tags=["health-read"])
 
@@ -139,39 +142,65 @@ async def health_api_guide(
             "summary": "Unpin a specific card from the Web Dashboard.",
         },
     ]
+    demo_token = runtime.settings.demo_mcp_token
     if format == "json":
-        return JSONResponse(
-            {
-                "service": "vitabridge-server",
-                "version": "0.1.0",
-                "auth": {
-                    "type": "bearer",
-                    "header": "Authorization: Bearer vb_mcp_<token>",
-                    "scope": "read-only (optional opt-in can_write_dashboard for /v1/dashboard/*)",
+        body: dict[str, object] = {
+            "service": "vitabridge-server",
+            "version": "0.1.0",
+            "auth": {
+                "type": "bearer",
+                "header": "Authorization: Bearer vb_mcp_<token>",
+                "scope": "read-only (optional opt-in can_write_dashboard for /v1/dashboard/*)",
+            },
+            "mcp_endpoint": f"{base}/mcp",
+            "rest_base_url": f"{base}/v1/health",
+            "dashboard_base_url": f"{base}/v1/dashboard",
+            "openapi_url": f"{base}/openapi.json",
+            "cache_policy": {
+                "live_retention_days": retention,
+                "backfill_retention_days": backfill_days,
+                "auto_granularity": {
+                    "1_to_90_days": "day",
+                    "91_to_365_days": "week",
+                    "over_365_days": "month",
                 },
-                "mcp_endpoint": f"{base}/mcp",
+                "privacy": (
+                    "Identity/comms PII and real Bluetooth MAC addresses are never stored. "
+                    "Free-text workout notes and simplified GPS route_points (<=300 pts, "
+                    "200m endpoint privacy trim) are opt-in and off by default. High-resolution "
+                    "intraday and workout curves are cached only inside the rolling live window."
+                ),
+            },
+            "endpoints": endpoints,
+            "dashboard_endpoints": dashboard_endpoints,
+        }
+        if demo_token:
+            body["demo"] = {
+                "enabled": True,
+                "token": demo_token,
+                "header": f"Authorization: Bearer {demo_token}",
+                "mcp_url": f"{base}/mcp",
                 "rest_base_url": f"{base}/v1/health",
                 "dashboard_base_url": f"{base}/v1/dashboard",
-                "openapi_url": f"{base}/openapi.json",
-                "cache_policy": {
-                    "live_retention_days": retention,
-                    "backfill_retention_days": backfill_days,
-                    "auto_granularity": {
-                        "1_to_90_days": "day",
-                        "91_to_365_days": "week",
-                        "over_365_days": "month",
-                    },
-                    "privacy": (
-                        "Identity/comms PII and real Bluetooth MAC addresses are never stored. "
-                        "Free-text workout notes and simplified GPS route_points (<=300 pts, "
-                        "200m endpoint privacy trim) are opt-in and off by default. High-resolution "
-                        "intraday and workout curves are cached only inside the rolling live window."
-                    ),
+                "scope": "strictly read-only synthetic sample data (refreshed daily in UTC)",
+                "rate_limits": {
+                    "per_ip_per_minute": runtime.settings.demo_rate_limit_per_minute,
+                    "global_per_minute": runtime.settings.demo_global_rate_limit_per_minute,
                 },
-                "endpoints": endpoints,
-                "dashboard_endpoints": dashboard_endpoints,
+                "mcp_client_config": {
+                    "mcpServers": {
+                        "vitabridge-demo": {
+                            "type": "http",
+                            "url": f"{base}/mcp",
+                            "headers": {
+                                "Authorization": f"Bearer {demo_token}",
+                            },
+                        }
+                    }
+                },
+                "project_links": dict(DEMO_PROJECT_LINKS),
             }
-        )
+        return JSONResponse(body)
 
     lines = [
         "# VitaBridge Read-Only Health API & MCP Guide",
@@ -209,6 +238,39 @@ async def health_api_guide(
             "Save `next_cursor` returned by `GET /v1/health/events` and pass `?cursor=<next_cursor>` on the next run. If `events` is empty, exit silently without wasting LLM tokens.",
         ]
     )
+    if demo_token:
+        demo_cfg = json.dumps(
+            {
+                "mcpServers": {
+                    "vitabridge-demo": {
+                        "type": "http",
+                        "url": f"{base}/mcp",
+                        "headers": {"Authorization": f"Bearer {demo_token}"},
+                    }
+                }
+            },
+            indent=2,
+        )
+        lines.extend(
+            [
+                "",
+                "## Public Read-Only Demo Key",
+                "",
+                "Try all 9 MCP tools, `/v1/health/*` REST routes, and read-only `/v1/dashboard/*` views with synthetic 30-day sample data (refreshed daily in UTC):",
+                f"- **Demo Bearer Token**: `{demo_token}`",
+                f"- **MCP Endpoint**: `{base}/mcp`",
+                f"- **Website**: {DEMO_PROJECT_LINKS['website']}",
+                f"- **GitHub**: {DEMO_PROJECT_LINKS['github']}",
+                "",
+                "```json",
+                demo_cfg,
+                "```",
+                "",
+                "```bash",
+                f'curl -sS -H "Authorization: Bearer {demo_token}" "{base}/v1/health/overview?days=7"',
+                "```",
+            ]
+        )
     return PlainTextResponse("\n".join(lines), media_type="text/markdown; charset=utf-8")
 
 
@@ -220,19 +282,21 @@ async def rest_overview(
     granularity: queries.Granularity = Query(default="auto"),
     principal: ReadPrincipal = Depends(require_read_principal),
     runtime: AppRuntime = Depends(get_runtime),
-    session: AsyncSession = Depends(get_db_session),
+    ctx: tuple[AsyncSession, PayloadCipher] = Depends(get_read_query_context),
 ) -> dict:
+    session, cipher = ctx
     try:
-        return await queries.get_health_overview(
+        result = await queries.get_health_overview(
             session=session,
             settings=runtime.settings,
-            cipher=runtime.cipher,
+            cipher=cipher,
             account_id=principal.account_id,
             days=days,
             start_date=start_date,
             end_date=end_date,
             granularity=granularity,
         )
+        return attach_demo_meta(result, principal.is_demo)
     except ValueError as exc:
         raise _handle_value_error(exc) from exc
 
@@ -247,13 +311,14 @@ async def rest_sleep(
     granularity: queries.Granularity = Query(default="auto"),
     principal: ReadPrincipal = Depends(require_read_principal),
     runtime: AppRuntime = Depends(get_runtime),
-    session: AsyncSession = Depends(get_db_session),
+    ctx: tuple[AsyncSession, PayloadCipher] = Depends(get_read_query_context),
 ) -> dict:
+    session, cipher = ctx
     try:
-        return await queries.get_sleep_analysis(
+        result = await queries.get_sleep_analysis(
             session=session,
             settings=runtime.settings,
-            cipher=runtime.cipher,
+            cipher=cipher,
             account_id=principal.account_id,
             days=days,
             start_date=start_date,
@@ -262,6 +327,7 @@ async def rest_sleep(
             include_stages=include_stages,
             granularity=granularity,
         )
+        return attach_demo_meta(result, principal.is_demo)
     except ValueError as exc:
         raise _handle_value_error(exc) from exc
 
@@ -274,19 +340,21 @@ async def rest_body_composition(
     granularity: queries.Granularity = Query(default="auto"),
     principal: ReadPrincipal = Depends(require_read_principal),
     runtime: AppRuntime = Depends(get_runtime),
-    session: AsyncSession = Depends(get_db_session),
+    ctx: tuple[AsyncSession, PayloadCipher] = Depends(get_read_query_context),
 ) -> dict:
+    session, cipher = ctx
     try:
-        return await queries.get_body_composition(
+        result = await queries.get_body_composition(
             session=session,
             settings=runtime.settings,
-            cipher=runtime.cipher,
+            cipher=cipher,
             account_id=principal.account_id,
             days=days,
             start_date=start_date,
             end_date=end_date,
             granularity=granularity,
         )
+        return attach_demo_meta(result, principal.is_demo)
     except ValueError as exc:
         raise _handle_value_error(exc) from exc
 
@@ -301,13 +369,14 @@ async def rest_workouts(
     granularity: queries.Granularity = Query(default="auto"),
     principal: ReadPrincipal = Depends(require_read_principal),
     runtime: AppRuntime = Depends(get_runtime),
-    session: AsyncSession = Depends(get_db_session),
+    ctx: tuple[AsyncSession, PayloadCipher] = Depends(get_read_query_context),
 ) -> dict:
+    session, cipher = ctx
     try:
-        return await queries.get_workouts(
+        result = await queries.get_workouts(
             session=session,
             settings=runtime.settings,
-            cipher=runtime.cipher,
+            cipher=cipher,
             account_id=principal.account_id,
             days=days,
             start_date=start_date,
@@ -316,6 +385,7 @@ async def rest_workouts(
             limit=limit,
             granularity=granularity,
         )
+        return attach_demo_meta(result, principal.is_demo)
     except ValueError as exc:
         raise _handle_value_error(exc) from exc
 
@@ -326,17 +396,19 @@ async def rest_workout_series(
     max_points: int = Query(default=360, ge=1, le=3600),
     principal: ReadPrincipal = Depends(require_read_principal),
     runtime: AppRuntime = Depends(get_runtime),
-    session: AsyncSession = Depends(get_db_session),
+    ctx: tuple[AsyncSession, PayloadCipher] = Depends(get_read_query_context),
 ) -> dict:
+    session, cipher = ctx
     try:
-        return await queries.get_workout_series(
+        result = await queries.get_workout_series(
             session=session,
             settings=runtime.settings,
-            cipher=runtime.cipher,
+            cipher=cipher,
             account_id=principal.account_id,
             record_key=record_key,
             max_points=max_points,
         )
+        return attach_demo_meta(result, principal.is_demo)
     except ValueError as exc:
         raise _handle_value_error(exc) from exc
 
@@ -348,18 +420,20 @@ async def rest_intraday(
     resolution: queries.IntradayResolution = Query(default="15m"),
     principal: ReadPrincipal = Depends(require_read_principal),
     runtime: AppRuntime = Depends(get_runtime),
-    session: AsyncSession = Depends(get_db_session),
+    ctx: tuple[AsyncSession, PayloadCipher] = Depends(get_read_query_context),
 ) -> dict:
+    session, cipher = ctx
     try:
-        return await queries.get_intraday_series(
+        result = await queries.get_intraday_series(
             session=session,
             settings=runtime.settings,
-            cipher=runtime.cipher,
+            cipher=cipher,
             account_id=principal.account_id,
             date_str=date,
             metric=metric,
             resolution=resolution,
         )
+        return attach_demo_meta(result, principal.is_demo)
     except ValueError as exc:
         raise _handle_value_error(exc) from exc
 
@@ -373,13 +447,14 @@ async def rest_vitals(
     granularity: queries.Granularity = Query(default="auto"),
     principal: ReadPrincipal = Depends(require_read_principal),
     runtime: AppRuntime = Depends(get_runtime),
-    session: AsyncSession = Depends(get_db_session),
+    ctx: tuple[AsyncSession, PayloadCipher] = Depends(get_read_query_context),
 ) -> dict:
+    session, cipher = ctx
     try:
-        return await queries.get_vitals(
+        result = await queries.get_vitals(
             session=session,
             settings=runtime.settings,
-            cipher=runtime.cipher,
+            cipher=cipher,
             account_id=principal.account_id,
             metric=metric,
             days=days,
@@ -387,6 +462,7 @@ async def rest_vitals(
             end_date=end_date,
             granularity=granularity,
         )
+        return attach_demo_meta(result, principal.is_demo)
     except ValueError as exc:
         raise _handle_value_error(exc) from exc
 
@@ -399,20 +475,22 @@ async def rest_events(
     limit: int = Query(default=20, ge=1, le=100),
     principal: ReadPrincipal = Depends(require_read_principal),
     runtime: AppRuntime = Depends(get_runtime),
-    session: AsyncSession = Depends(get_db_session),
+    ctx: tuple[AsyncSession, PayloadCipher] = Depends(get_read_query_context),
 ) -> dict:
+    session, cipher = ctx
     type_list = [t.strip() for t in types.split(",") if t.strip()] if types else None
     try:
-        return await queries.get_recent_events(
+        result = await queries.get_recent_events(
             session=session,
             settings=runtime.settings,
-            cipher=runtime.cipher,
+            cipher=cipher,
             account_id=principal.account_id,
             cursor=cursor,
             since=since,
             event_types=type_list,
             limit=limit,
         )
+        return attach_demo_meta(result, principal.is_demo)
     except ValueError as exc:
         raise _handle_value_error(exc) from exc
 
@@ -421,11 +499,13 @@ async def rest_events(
 async def rest_devices(
     principal: ReadPrincipal = Depends(require_read_principal),
     runtime: AppRuntime = Depends(get_runtime),
-    session: AsyncSession = Depends(get_db_session),
+    ctx: tuple[AsyncSession, PayloadCipher] = Depends(get_read_query_context),
 ) -> dict:
-    return await queries.get_devices_status(
+    session, cipher = ctx
+    result = await queries.get_devices_status(
         session=session,
         settings=runtime.settings,
-        cipher=runtime.cipher,
+        cipher=cipher,
         account_id=principal.account_id,
     )
+    return attach_demo_meta(result, principal.is_demo)

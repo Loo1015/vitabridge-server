@@ -315,6 +315,11 @@
             "title": "Encryption Enabled",
             "type": "boolean"
           },
+          "is_demo": {
+            "default": false,
+            "title": "Is Demo",
+            "type": "boolean"
+          },
           "max_records_per_account": {
             "title": "Max Records Per Account",
             "type": "integer"
@@ -799,6 +804,11 @@
             ],
             "title": "Intraday Resolution",
             "type": "string"
+          },
+          "is_demo": {
+            "default": false,
+            "title": "Is Demo",
+            "type": "boolean"
           },
           "pins": {
             "items": {
