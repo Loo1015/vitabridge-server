@@ -28,6 +28,7 @@ class AppReleaseAsset(BaseModel):
     name: str
     browser_download_url: str
     size: int = 0
+    download_count: int = 0
 
 
 class AppReleaseItem(BaseModel):
@@ -75,6 +76,7 @@ def _sanitize_github_items(raw_items: Any) -> list[dict[str, Any]]:
                         "name": name,
                         "browser_download_url": dl_url,
                         "size": int(asset.get("size") or 0),
+                        "download_count": int(asset.get("download_count") or 0),
                     }
                 )
         out.append(
@@ -129,11 +131,13 @@ def parse_github_releases_atom(xml_text: str, repo: str) -> list[dict[str, Any]]
                         "name": apk_name,
                         "browser_download_url": f"{dl_base}/{apk_name}",
                         "size": 0,
+                        "download_count": 0,
                     },
                     {
                         "name": f"{apk_name}.sha256",
                         "browser_download_url": f"{dl_base}/{apk_name}.sha256",
                         "size": 0,
+                        "download_count": 0,
                     },
                 ],
             }
@@ -222,3 +226,31 @@ async def list_app_releases(
             )
     response.headers["Cache-Control"] = "public, max-age=300"
     return items
+
+
+async def github_direct_download_counts(runtime: AppRuntime) -> dict[str, int]:
+    """Returns {tag: direct GitHub APK asset download count} for the maintainer dashboard."""
+    items = _CACHE.items
+    if items is None:
+        try:
+            items = await _fetch_upstream_releases(runtime)
+        except Exception as exc:  # pragma: no cover - defensive network guard
+            LOG.warning("Unable to fetch GitHub release download counts (%s)", exc.__class__.__name__)
+            return {}
+        if items is not None:
+            _CACHE.items = items
+            _CACHE.fetched_monotonic = time.monotonic()
+    counts: dict[str, int] = {}
+    for item in items or []:
+        tag = str(item.get("tag_name") or "").strip()
+        if not tag:
+            continue
+        total = 0
+        for asset in item.get("assets") or []:
+            if not isinstance(asset, dict):
+                continue
+            name = str(asset.get("name") or "").lower()
+            if name.endswith(".apk"):
+                total += int(asset.get("download_count") or 0)
+        counts[tag] = total
+    return counts

@@ -233,3 +233,16 @@ class DeviceSnapshot(Base):
     updated_at: Mapped[int] = mapped_column(BigInteger, nullable=False)
     expires_at: Mapped[int] = mapped_column(BigInteger, nullable=False, index=True)
     payload_json: Mapped[str] = mapped_column(Text, nullable=False)
+
+
+class AppDownload(Base):
+    """Anonymous download event for VitaBridge release assets (no IP or user agent stored)."""
+
+    __tablename__ = "app_downloads"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    tag: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    filename: Mapped[str] = mapped_column(String(160), nullable=False)
+    channel: Mapped[str] = mapped_column(String(32), nullable=False, default="link", index=True)
+    client_version: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    downloaded_at: Mapped[int] = mapped_column(BigInteger, nullable=False, index=True)

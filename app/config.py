@@ -106,8 +106,10 @@ class Settings(BaseSettings):
     github_releases_repo: str = "Loo1015/VitaBridge"
     github_token: SecretStr = SecretStr("")
     app_releases_cache_ttl_seconds: int = Field(default=900, ge=60, le=86400)
+    # Public base URL that /v1/app/download/* redirects to after recording a download.
+    app_download_redirect_base_url: str = "https://dl.vitabridge.org"
 
-    @field_validator("public_base_url", "resend_api_base")
+    @field_validator("public_base_url", "resend_api_base", "app_download_redirect_base_url")
     @classmethod
     def normalize_base_url(cls, v: str) -> str:
         return v.strip().rstrip("/")

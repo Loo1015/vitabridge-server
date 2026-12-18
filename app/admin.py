@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import csv
 import io
+import re
 from datetime import UTC, datetime
 from html import escape
 from secrets import compare_digest
@@ -17,9 +18,17 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.security import now_ms
 from app.crypto import email_aad
-from app.db.models import Account, Delivery, DiagnosticReport, HealthRecord, WaitlistEntry
+from app.db.models import (
+    Account,
+    AppDownload,
+    Delivery,
+    DiagnosticReport,
+    HealthRecord,
+    WaitlistEntry,
+)
 from app.diagnostics import Category, DiagnosticReportRequest
 from app.state import AppRuntime, get_db_session, get_runtime
+from app.updates import github_direct_download_counts
 
 basic_auth = HTTPBasic(auto_error=False, realm="VitaBridge maintenance")
 
@@ -75,7 +84,7 @@ th, td {{ padding: .45rem .7rem; border-bottom: 1px solid #cad9e0; text-align: l
 :focus-visible {{ outline: 3px solid #137078; outline-offset: 2px; }}
 </style>
 <body><header><nav aria-label="Maintenance"><strong>VitaBridge</strong>
-<a href="/admin">Overview</a><a href="/admin/reports">Report inbox</a><a href="/admin/waitlist">Waitlist</a></nav></header>
+<a href="/admin">Overview</a><a href="/admin/reports">Report inbox</a><a href="/admin/waitlist">Waitlist</a><a href="/admin/downloads">Downloads</a></nav></header>
 <main><h1>{title}</h1>{body}</main></body></html>""",
         headers={
             "Content-Security-Policy": (
@@ -173,6 +182,7 @@ async def overview(
         await session.scalar(select(func.count()).where(DiagnosticReport.expires_at >= ts)) or 0
     )
     waitlist_count = int(await session.scalar(select(func.count(WaitlistEntry.id))) or 0)
+    tracked_downloads = int(await session.scalar(select(func.count(AppDownload.id))) or 0)
     sync_window = (Delivery.expires_at >= ts, Delivery.received_at >= ts - 7 * DAY_MS)
     sync_accounts, deliveries = (
         await session.execute(
@@ -220,6 +230,7 @@ async def overview(
             "New accounts (today UTC)": daily_display,
             "New accounts (24 hours)": f"{new_accounts:,}",
             "Waitlist signups": f"{waitlist_count:,}",
+            "App downloads (tracked)": f"{tracked_downloads:,}",
             "Cloud maintenance mode": "ENABLED" if maintenance_active else "Off",
             "Accounts that synced (7 days)": f"{sync_accounts:,}",
             "Sync deliveries (7 days)": f"{deliveries:,}",
@@ -283,7 +294,9 @@ async def overview(
         "Maintenance overview",
         f"{summary}{maintenance_form}{capacity_form}"
         f"<section><h2>Syncs by mode (7 days)</h2>{sync_table}</section>"
-        f"<section><h2>Top storage accounts (anonymized)</h2>{storage_table}</section>",
+        f"<section><h2>Top storage accounts (anonymized)</h2>{storage_table}</section>"
+        f"<section><h2>App downloads</h2><p><a href=\"/admin/downloads\">\n"
+        f"Downloads by version ({tracked_downloads:,} tracked)</a></p></section>",
     )
 
 
@@ -307,6 +320,72 @@ async def update_capacity(
     runtime.max_total_accounts_override = max_total_accounts
     runtime.max_daily_new_accounts_override = max_daily_new_accounts
     return RedirectResponse("/admin", status_code=303)
+
+
+def _version_sort_key(tag: str) -> tuple[int, int, int, int, str]:
+    match = re.fullmatch(r"v?(\d+)\.(\d+)\.(\d+)(?:-(.+))?", tag)
+    if not match:
+        return (0, 0, 0, 0, tag)
+    major, minor, patch = (int(match.group(i)) for i in range(1, 4))
+    prerelease = match.group(4)
+    return (major, minor, patch, 0 if prerelease else 1, prerelease or "")
+
+
+@router.get("/downloads", response_class=HTMLResponse)
+async def downloads_page(
+    session: AsyncSession = Depends(get_db_session),
+    runtime: AppRuntime = Depends(get_runtime),
+) -> HTMLResponse:
+    grouped = (
+        await session.execute(
+            select(AppDownload.tag, AppDownload.channel, func.count(AppDownload.id))
+            .group_by(AppDownload.tag, AppDownload.channel)
+        )
+    ).all()
+    by_tag: dict[str, dict[str, int]] = {}
+    for tag, channel, count in grouped:
+        by_tag.setdefault(str(tag), {})[str(channel)] = int(count)
+
+    github_direct: dict[str, int] = {}
+    try:
+        github_direct = await github_direct_download_counts(runtime)
+    except Exception:
+        github_direct = {}
+
+    all_tags = sorted(set(by_tag) | set(github_direct), key=_version_sort_key, reverse=True)
+    rows = []
+    tracked_total = 0
+    github_total = 0
+    for tag in all_tags:
+        channels = by_tag.get(tag, {})
+        tracked = sum(channels.values())
+        direct = int(github_direct.get(tag, 0))
+        tracked_total += tracked
+        github_total += direct
+        breakdown = ", ".join(
+            f"{channel}={count}" for channel, count in sorted(channels.items())
+        ) or "-"
+        rows.append((tag, breakdown, tracked, direct, tracked + direct))
+
+    summary = facts(
+        {
+            "Tracked downloads (site / app / links)": f"{tracked_total:,}",
+            "GitHub direct downloads": f"{github_total:,}",
+            "Total downloads": f"{tracked_total + github_total:,}",
+        }
+    )
+    return html_page(
+        "App downloads by version",
+        summary
+        + "<p><small>Tracked requests redirect to dl.vitabridge.org; GitHub direct counts come "
+        + "from the GitHub Releases API and exclude assets served through the tracking endpoint. "
+        + "Checksum files are not counted.</small></p>"
+        + table(
+            ("Version", "Channels", "Tracked", "GitHub direct", "Total"),
+            rows,
+            "No app downloads recorded yet.",
+        ),
+    )
 
 
 @router.get("/waitlist", response_class=HTMLResponse)

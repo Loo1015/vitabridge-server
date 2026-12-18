@@ -21,6 +21,7 @@ from app.dashboard import router as dashboard_router
 from app.db.session import Database
 from app.diagnostics import DiagnosticReportRequest
 from app.diagnostics import router as diagnostics_router
+from app.downloads import router as downloads_router
 from app.ingest.router import router as ingest_router
 from app.ingest.schemas import IngestRequest
 from app.mcp_server.demo_data import DemoRuntime
@@ -222,6 +223,7 @@ def create_app(settings: Settings | None = None, *, mailer: Mailer | None = None
     app.include_router(dashboard_router)
     app.include_router(diagnostics_router)
     app.include_router(updates_router)
+    app.include_router(downloads_router)
     app.include_router(admin_router)
     app.mount("/mcp", mcp_asgi)
 
