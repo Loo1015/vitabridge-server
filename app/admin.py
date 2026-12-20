@@ -29,6 +29,7 @@ from app.db.models import (
 from app.diagnostics import Category, DiagnosticReportRequest
 from app.state import AppRuntime, get_db_session, get_runtime
 from app.updates import github_direct_download_counts
+from app.web_analytics import get_web_traffic_snapshot, is_web_analytics_configured
 
 basic_auth = HTTPBasic(auto_error=False, realm="VitaBridge maintenance")
 
@@ -84,7 +85,7 @@ th, td {{ padding: .45rem .7rem; border-bottom: 1px solid #cad9e0; text-align: l
 :focus-visible {{ outline: 3px solid #137078; outline-offset: 2px; }}
 </style>
 <body><header><nav aria-label="Maintenance"><strong>VitaBridge</strong>
-<a href="/admin">Overview</a><a href="/admin/reports">Report inbox</a><a href="/admin/waitlist">Waitlist</a><a href="/admin/downloads">Downloads</a></nav></header>
+<a href="/admin">Overview</a><a href="/admin/reports">Report inbox</a><a href="/admin/waitlist">Waitlist</a><a href="/admin/downloads">Downloads</a><a href="/admin/traffic">Traffic</a></nav></header>
 <main><h1>{title}</h1>{body}</main></body></html>""",
         headers={
             "Content-Security-Policy": (
@@ -224,13 +225,24 @@ async def overview(
     )
     maintenance_active = runtime.is_maintenance_mode()
     maintenance_msg = runtime.maintenance_message()
-    summary = facts(
+    summary_entries: dict[str, object] = {
+        "Current accounts": account_display,
+        "New accounts (today UTC)": daily_display,
+        "New accounts (24 hours)": f"{new_accounts:,}",
+        "Waitlist signups": f"{waitlist_count:,}",
+        "App downloads (tracked)": f"{tracked_downloads:,}",
+    }
+    if is_web_analytics_configured(runtime):
+        traffic = await get_web_traffic_snapshot(runtime, days=7)
+        if traffic is not None:
+            if traffic.error and not traffic.total_visits and not traffic.total_page_views:
+                summary_entries["Site visits (7 days)"] = "unavailable"
+            else:
+                suffix = " (cached)" if traffic.stale else ""
+                summary_entries["Site visits (7 days)"] = f"{traffic.total_visits:,}{suffix}"
+                summary_entries["Site page views (7 days)"] = f"{traffic.total_page_views:,}{suffix}"
+    summary_entries.update(
         {
-            "Current accounts": account_display,
-            "New accounts (today UTC)": daily_display,
-            "New accounts (24 hours)": f"{new_accounts:,}",
-            "Waitlist signups": f"{waitlist_count:,}",
-            "App downloads (tracked)": f"{tracked_downloads:,}",
             "Cloud maintenance mode": "ENABLED" if maintenance_active else "Off",
             "Accounts that synced (7 days)": f"{sync_accounts:,}",
             "Sync deliveries (7 days)": f"{deliveries:,}",
@@ -242,6 +254,7 @@ async def overview(
             "Unexpired reports": f"{report_count:,}",
         }
     )
+    summary = facts(summary_entries)
     toggle_val = "0" if maintenance_active else "1"
     toggle_label = "Resume cloud sync" if maintenance_active else "Enable maintenance mode"
     maintenance_form = (
@@ -385,6 +398,91 @@ async def downloads_page(
             rows,
             "No app downloads recorded yet.",
         ),
+    )
+
+
+@router.get("/traffic", response_class=HTMLResponse)
+async def traffic_page(
+    days: Annotated[int, Query(ge=7, le=30)] = 7,
+    session: AsyncSession = Depends(get_db_session),
+    runtime: AppRuntime = Depends(get_runtime),
+) -> HTMLResponse:
+    window_days = 30 if days == 30 else 7
+    switcher = (
+        '<nav aria-label="Time window">'
+        + (
+            "<strong>Last 7 days</strong>"
+            if window_days == 7
+            else '<a href="/admin/traffic?days=7">Last 7 days</a>'
+        )
+        + (
+            "<strong>Last 30 days</strong>"
+            if window_days == 30
+            else '<a href="/admin/traffic?days=30">Last 30 days</a>'
+        )
+        + "</nav>"
+    )
+    if not is_web_analytics_configured(runtime):
+        return html_page(
+            "Website traffic",
+            switcher
+            + "<p>Cloudflare Web Analytics is not configured. Set "
+            + "<code>CF_ANALYTICS_API_TOKEN</code>, <code>CF_ACCOUNT_ID</code>, and "
+            + "<code>CF_WEB_ANALYTICS_SITE_TAG</code> in <code>.env</code> to display site traffic here.</p>",
+        )
+
+    snapshot = await get_web_traffic_snapshot(runtime, days=window_days)
+    if snapshot is None:
+        return html_page("Website traffic", switcher + "<p>Cloudflare Web Analytics is not configured.</p>")
+
+    cutoff_ms = now_ms() - window_days * DAY_MS
+    tracked_downloads = int(
+        await session.scalar(
+            select(func.count(AppDownload.id)).where(AppDownload.downloaded_at >= cutoff_ms)
+        )
+        or 0
+    )
+    conversion = (
+        f"{(tracked_downloads / snapshot.total_visits) * 100:.1f}%"
+        if snapshot.total_visits > 0
+        else "-"
+    )
+    summary = facts(
+        {
+            f"Visits ({window_days}d)": f"{snapshot.total_visits:,}",
+            f"Page views ({window_days}d)": f"{snapshot.total_page_views:,}",
+            f"Tracked downloads ({window_days}d)": f"{tracked_downloads:,}",
+            "Download / visit": conversion,
+            "Last updated": stamp(snapshot.fetched_at_ms),
+        }
+    )
+    notice = f"<p><strong>Note:</strong> {escape(snapshot.error)}</p>" if snapshot.error else ""
+    scope_note = (
+        "<p><small>Source: Cloudflare Web Analytics (public marketing, docs, and download pages only; "
+        "/dashboard/ and /download/thanks/ are excluded by CSP). Conversion divides tracked APK downloads "
+        "by reported visits in the same window.</small></p>"
+    )
+    daily_table = table(
+        ("Date (UTC)", "Visits", "Page views"),
+        [(row.date, f"{row.visits:,}", f"{row.page_views:,}") for row in snapshot.daily],
+        "No daily traffic recorded in this window.",
+    )
+    paths_table = table(
+        ("Path", "Visits", "Page views"),
+        [(row.label, f"{row.visits:,}", f"{row.page_views:,}") for row in snapshot.top_paths],
+        "No page traffic recorded in this window.",
+    )
+    referrers_table = table(
+        ("Referrer host", "Visits", "Page views"),
+        [(row.label, f"{row.visits:,}", f"{row.page_views:,}") for row in snapshot.top_referrers],
+        "No referrer data recorded in this window.",
+    )
+    return html_page(
+        "Website traffic",
+        f"{switcher}{notice}{summary}{scope_note}"
+        f"<section><h2>Daily trend</h2>{daily_table}</section>"
+        f"<section><h2>Top pages</h2>{paths_table}</section>"
+        f"<section><h2>Top referrers</h2>{referrers_table}</section>",
     )
 
 

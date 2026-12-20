@@ -108,6 +108,11 @@ class Settings(BaseSettings):
     app_releases_cache_ttl_seconds: int = Field(default=900, ge=60, le=86400)
     # Public base URL that /v1/app/download/* redirects to after recording a download.
     app_download_redirect_base_url: str = "https://dl.vitabridge.org"
+    # Optional read-only Cloudflare Web Analytics integration for /admin/traffic.
+    cf_analytics_api_token: SecretStr = SecretStr("")
+    cf_account_id: str = ""
+    cf_web_analytics_site_tag: str = ""
+    cf_analytics_cache_ttl_seconds: int = Field(default=900, ge=60, le=86400)
 
     @field_validator("public_base_url", "resend_api_base", "app_download_redirect_base_url")
     @classmethod
@@ -128,6 +133,8 @@ class Settings(BaseSettings):
         "cors_allow_origins",
         "cors_allow_origin_regex",
         "demo_mcp_token",
+        "cf_account_id",
+        "cf_web_analytics_site_tag",
     )
     @classmethod
     def strip_secrets(cls, v: str) -> str:
